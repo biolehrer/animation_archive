@@ -1,0 +1,16 @@
+{
+  "name": "wackelleiste",
+  "private": true,
+  "type": "module",
+  "description": "Wackelleiste: eine Reihe von Knöpfen als weiche Feder-Kette (aus Momozì 2)",
+  "license": "MIT",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "svelte": "^5.59.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

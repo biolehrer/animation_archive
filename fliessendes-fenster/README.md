@@ -1,0 +1,66 @@
+# Fließendes Fenster
+
+Ein Knopf verwandelt sich beim Tippen flüssig in sein Fenster und beim Schließen wieder zurück. Das Fenster fließt wie aus einer Flasche aus dem Knopf, sein Inhalt verformt sich mit und bleibt immer innerhalb der Form. Vorbild waren die Musik-App und Liquid Glass von Apple, allerdings ohne die Glas-Optik. In Momozì 2 nutzen das die Knöpfe der Kopfzeile (HSK, Serie, XP).
+
+Die Reihe, in der der Knopf sitzt, schwingt dabei mit. Das ist eine eigene Animation: [Wackelleiste](../wackelleiste/). Beide gehen ohne einander.
+
+Der Code stammt aus Momozì 2 (Svelte 5, Stand 18.12.2026) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
+
+Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
+
+## Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `src/lib/motion.ts` | Federn: `spring(response, bounce)` liefert Dauer und Kurve, dazu `cssEase`, `still()` für „Bewegung reduzieren“ |
+| `src/lib/morph.ts` | Rechnung ohne DOM: Flaschenform (`funnelShape`, `FLASK`), Umriss als SVG-Pfad (`funnelPath`), Übergabestellen (`fitIndex`, `shapeClosed`), Nachlauf (`follow`), einfacher Morph für andere Fenster (`morphStart`, `morphAt`) |
+| `src/lib/sheet-swipe.ts` | Fenster mit dem Finger wegziehen: wann ein Zug schließt, Endgeschwindigkeit |
+| `src/components/Popup.svelte` | Ablauf im DOM: `funnel()`, `FOLD`, `trimmed()`, `come`/`go` (Svelte-Übergänge) |
+| `src/lib/*.test.ts` | Tests der Rechnung (`npm install && npm test`) |
+
+## So funktioniert es
+
+1. Beim Öffnen und Schließen liegt über allem eine Ebene `div.genie` (fest positioniert, `inert`, gleicher z-index wie das Fenster). Darin liegen ein SVG mit der Form, ein zweiter Pfad für den Schatten, eine Kopie des Fensterinhalts und eine Kopie der Knopfbeschriftung. Das echte Fenster ist so lange unsichtbar.
+2. Die Form ist ein Trichter bzw. eine Flasche (`funnelShape`): Oben ist sie so breit wie der Knopf, nach unten öffnet sie sich zum Fenster. Der Wert `closed` läuft von 1 (Knopf) bis 0 (Fenster). Beim Öffnen schwingt er leicht unter 0: Die Form wird dann etwas breiter und länger, die Oberkante bleibt. Ober- und Unterkante laufen mit eigenen Federn, die Unterkante weicher.
+3. Der Inhalt wird in 32 waagerechte Bänder geschnitten (`clip-path: inset` je Band). Jedes Band wird so gestaucht und verschoben, dass es nie über die Form hinausragt. Die Breite je Band ist das Minimum aus sichtbarem Umriss und eigenem Umriss, abzüglich des Rands, der zum Ende hin auf 0 ausläuft.
+4. **Alles wird im selben `requestAnimationFrame`-Schritt gezeichnet**: Form, Schatten, Bänder und Beschriftung. Die Werte sind vorher in 4-ms-Schritten berechnet. Die Uhr ist `currentTime` einer leeren Web Animation auf der Ebene, nicht `performance.now()`.
+5. Übergabe ohne Überblenden: Beim Schließen endet die Ebene genau dann, wenn die Form dem Knopf auf 1 px gleicht (`fitIndex`), beim Öffnen, wenn die Form zur Ruhe gekommen ist (|Wert| ≤ 0,007). Das echte Fenster bzw. der Knopf wird schon 100 ms vorher unter der Ebene sichtbar, sonst fehlt am Handy ein Bild lang alles. Die Ebene verschwindet mit `display: none` und wird erst 300 ms später entfernt.
+6. Die Beschriftung des Knopfs entsteht in der Form: Deckkraft über `ramp(whole, 0.8, 0.98)`, Größe 0,6 → 1. `whole` ist die geometrische Geschlossenheit (`shapeClosed`), nicht die Zeit. Die Farbe der Fläche mischt sich ab `whole` 0,5 vom Fenster zum Knopf.
+
+## Abgestimmte Werte
+
+| Was | Wert |
+|---|---|
+| Federn Öffnen (Oberkante / Unterkante) | `spring(0.45, 0.25)` / `spring(0.52, 0.32)` |
+| Federn Schließen (Ober- / Unterkante) | `spring(0.3, 0)` / `spring(0.34, 0)`, jeweils bei 99,5 % abgeschnitten und neu skaliert (`trimmed`), damit die Landung nicht hart stoppt |
+| Flasche (`FLASK`) | top 1.7, drop 1.3, squeeze 0.6, over 0.3 |
+| Inhalt beim Öffnen | sichtbar ohne Verzögerung, Deckkraft `1 − ramp(c, 0.82, 0.97)` |
+| Inhalt beim Schließen | Deckkraft `1 − ramp(c, 0.4, 0.72)`, kleiner Nachlauf, der zur Landung hin verschwindet |
+| Bänder | 32, Schritte alle 4 ms |
+| Gedämpfter Knopf bei einfachen Fenstern | Deckkraft 0,6 (`BUTTON_DIM`) |
+
+## Verworfen (und warum)
+
+- **Kippen (rotateX):** wirkte wie ein „billiger Taschenspielertrick“.
+- **Einsaugen wie ein Staubsauger:** negative Bildsprache.
+- **Überblenden zwischen Ebene und echtem Fenster:** sieht man als Flackern. Stattdessen gibt es eine harte Übergabe an einer Stelle, an der beide gleich aussehen.
+- **Nachjustieren nach der Ankunft:** Der Inhalt darf nach dem Landen nicht noch einmal wackeln. Darum landet die Form genau als fertiger Knopf.
+- **Inhalt außerhalb der Form:** Er muss immer innerhalb des verformten Fensters bleiben, auch einzelne Kästen.
+- **Fertige Kästen, die spät hereinzoomen:** Der Inhalt verformt sich von Anfang an mit, statt am Ende einzublenden.
+- **Sichtbare Stufen in der Form:** Die Form ist ein glatter SVG-Pfad, nur der Inhalt läuft in Bändern.
+
+## Stolperfallen
+
+- **rAF und Web Animations driften auseinander.** Läuft die Form per rAF und der Inhalt per WAAPI auf dem Compositor, ragt der Inhalt über die Form, sobald der Hauptthread ein Bild verliert. Alles, was zusammenpassen muss, im selben rAF-Schritt setzen. Angehaltene Standbilder (`currentTime`) zeigen das nicht, nur echte Filmbilder.
+- **Leeres Bild bei der Übergabe am Handy:** Ein Element, das im Moment der Übergabe sichtbar wird, ist im ersten Bild oft noch nicht gezeichnet. Darum 100 ms früher darunter legen.
+- **Timer und Animationsuhr:** Für die Übergabe dieselbe Uhr nehmen wie für die Animation, kein `setTimeout`.
+- **`animation-direction: reverse` mit Federkurve** spielt auch die Feder rückwärts. Darum gibt es eigene Keyframes für die Gegenrichtung.
+- **Fenster mit `transition: transform`:** Eine Klasse, die `transform` ändert, muss vor dem Messen ohne Übergang gesetzt werden, sonst misst der Morph die alte Lage.
+- **„Bewegung reduzieren“:** `still()` schaltet alles auf einfaches Ein- und Ausblenden.
+
+## Übertragen auf ein anderes Projekt
+
+- `motion.ts`, `morph.ts` und `sheet-swipe.ts` einfach übernehmen. Aus `motion.ts` braucht man nur `spring` und `still`.
+- `funnel()` ist normales DOM-JavaScript. In React oder Vue ruft man es beim Öffnen und Schließen auf und hält das Fenster beim Schließen so lange im DOM, bis die zurückgegebene Dauer abgelaufen ist (in Svelte erledigt das `out:go`).
+- Den Knopf blendet man aus (`display: none`), solange sein Fenster offen ist.
+- In nativen Apps (SwiftUI, Compose) übernimmt man die Ideen und Werte, nicht den Code: Federn mit denselben Werten, Form als Pfad, Inhalt als Maske in Streifen.

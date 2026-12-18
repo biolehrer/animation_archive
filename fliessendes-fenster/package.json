@@ -1,8 +1,8 @@
 {
-  "name": "knopf-wird-fenster",
+  "name": "fliessendes-fenster",
   "private": true,
   "type": "module",
-  "description": "Knopf wird zum Fenster: Fenster-Morph und Feder-Kette aus Momozì 2",
+  "description": "Fließendes Fenster: ein Knopf fließt zu seinem Fenster auf und zurück (aus Momozì 2)",
   "license": "MIT",
   "scripts": {
     "test": "vitest run",
