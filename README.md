@@ -1,0 +1,15 @@
+# Animations-Archiv
+
+Fertig abgestimmte Animationen zum Wiederverwenden in späteren Projekten. Jede Animation liegt in einem eigenen Ordner mit dem Code, einer Beschreibung, den abgestimmten Werten, dem, was verworfen wurde (und warum), den Stolperfallen und kurzen Filmen.
+
+| Ordner | Was | Herkunft | Technik |
+|---|---|---|---|
+| [knopf-wird-fenster](knopf-wird-fenster/) | Ein Knopf in einer Reihe fließt zu seinem Fenster auf und wieder zurück, die Nachbarn schwingen als weiche Kette mit | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, Web Animations, SVG |
+
+## Neue Animation ablegen
+
+1. Einen Ordner mit einem sprechenden Namen anlegen.
+2. Die reine Rechnung (ohne DOM und Framework) von der Darstellung trennen, damit sie sich übertragen und testen lässt.
+3. In die README des Ordners schreiben: was man sieht, wie es funktioniert, die abgestimmten Werte, Verworfenes mit Grund, Stolperfallen, Hinweise zum Übertragen.
+4. Kurze Filme (Handy und Tablet) in `filme/` legen.
+5. Eine Zeile in der Tabelle oben ergänzen.

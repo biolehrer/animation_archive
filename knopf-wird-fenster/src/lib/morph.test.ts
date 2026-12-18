@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest'
+import { cornerRadius, fitIndex, shapeClosed, follow, funnelContent, funnelPath, funnelShape, morphAt, morphStart, BUTTON_DIM } from './morph'
+
+const popup = { left: 200, top: 200, width: 400, height: 300 }
+
+describe('cornerRadius', () => {
+  it('liest px, Prozent und Pillen', () => {
+    expect(cornerRadius('12px', 100, 40)).toBe(12)
+    expect(cornerRadius('50%', 44, 44)).toBe(22)
+    expect(cornerRadius('999px', 120, 40)).toBe(20)
+    expect(cornerRadius('0px', 50, 50)).toBe(0)
+  })
+})
+
+describe('morphStart', () => {
+  it('misst den Knopf am Fenster', () => {
+    const s = morphStart({ left: 100, top: 100, width: 44, height: 44 }, popup, 22, 22)
+    expect(s.sx).toBeCloseTo(44 / 400)
+    expect(s.sy).toBeCloseTo(44 / 300)
+    expect(s.dx).toBe(122 - 400)
+    expect(s.dy).toBe(122 - 350)
+  })
+})
+
+describe('morphAt', () => {
+  const s = morphStart({ left: 100, top: 100, width: 120, height: 40 }, popup, 20, 22)
+
+  it('beginnt genau als Knopf: Größe, Lage und runde Ecken', () => {
+    const f = morphAt(0, s)
+    expect(400 * f.sx).toBeCloseTo(120, 1)
+    expect(300 * f.sy).toBeCloseTo(40, 1)
+    expect(f.x).toBeCloseTo(s.dx)
+    // nach der Skalierung 20 px in beide Richtungen, also eine Pille
+    expect(f.rx * f.sx).toBeCloseTo(20, 1)
+    expect(f.ry * f.sy).toBeCloseTo(20, 1)
+    expect(f.content).toBe(0)
+    expect(f.skin).toBe(1)
+    // Knopf zu sehen, Fenster noch nicht: beide blenden ineinander über
+    expect(f.button).toBe(1)
+    expect(f.shell).toBe(0)
+  })
+
+  it('der Inhalt bleibt unverzerrt', () => {
+    for (const p of [0, 0.3, 0.6, 1]) {
+      const f = morphAt(p, s)
+      expect(f.sx * f.cx).toBeCloseTo(f.sy * f.cy, 2)
+    }
+  })
+
+  it('der Inhalt wächst aus einem breiten Knopf, statt übergroß hereinzukommen', () => {
+    // Listenzeile breiter als das Fenster, aber flach
+    const wide = morphStart(
+      { left: 0, top: 300, width: 600, height: 56 },
+      { left: 40, top: 100, width: 520, height: 500 },
+      12,
+      22,
+    )
+    for (const p of [0, 0.3, 0.6]) {
+      const f = morphAt(p, wide)
+      expect(f.sx * f.cx).toBeLessThan(1)
+      expect(f.sy * f.cy).toBeLessThanOrEqual(f.sy + 1e-9)
+    }
+  })
+
+  it('endet als Fenster ohne Verzerrung', () => {
+    expect(morphAt(1, s)).toEqual({
+      x: 0,
+      y: 0,
+      sx: 1,
+      sy: 1,
+      rx: 22,
+      ry: 22,
+      cx: 1,
+      cy: 1,
+      content: 1,
+      skin: 0,
+      shell: 1,
+      button: BUTTON_DIM,
+    })
+  })
+})
+
+describe('funnelShape (Fenster formt sich aus dem Knopf)', () => {
+  const win = { left: 20, top: 60, width: 350, height: 240 }
+  const btn = { left: 160, top: 8, width: 52, height: 36 }
+
+  it('ist am Anfang genau das Fenster und am Ende genau der Knopf', () => {
+    const a = funnelShape(0, win, btn, 20, 18)
+    expect([a.top, a.bottom, a.topWidth, a.bottomWidth, a.topRadius]).toEqual([60, 300, 350, 350, 20])
+    const b = funnelShape(1, win, btn, 20, 18)
+    expect([b.top, b.bottom, b.topWidth, b.bottomWidth, b.bottomRadius]).toEqual([8, 44, 52, 52, 18])
+    expect(b.topX).toBe(186)
+    expect(b.bottomX).toBe(186)
+  })
+
+  it('hängt oben zuerst am Knopf und wird unten schneller schmal, als es hochläuft', () => {
+    const f = funnelShape(0.6, win, btn, 20, 18)
+    expect(f.top).toBeCloseTo(8, 0)
+    expect(f.topWidth).toBeCloseTo(52, 0)
+    // schmaler als auf dem halben Weg, aber noch nicht halb so hoch gelaufen
+    expect(f.bottomWidth).toBeLessThan(350 - 0.6 * (350 - 52))
+    expect(f.bottom).toBeGreaterThan(300 - 0.6 * (300 - 44))
+  })
+
+  it('wächst beim Überschwingen ein wenig über das Fenster hinaus und bleibt oben hängen', () => {
+    const f = funnelShape(-0.1, win, btn, 20, 18, -0.1)
+    expect(f.top).toBe(win.top)
+    expect(f.topWidth).toBeGreaterThan(win.width)
+    expect(f.bottom).toBeGreaterThan(win.top + win.height)
+    expect(f.topX).toBe(win.left + win.width / 2)
+  })
+
+  it('läuft mit der Unterkante an einer eigenen Feder', () => {
+    const slow = funnelShape(0.5, win, btn, 20, 18, 0.2)
+    const fast = funnelShape(0.5, win, btn, 20, 18, 0.8)
+    expect(slow.bottom).toBeGreaterThan(fast.bottom)
+    expect(slow.top).toBe(fast.top)
+  })
+
+  it('zeichnet einen geschlossenen Umriss und setzt den Inhalt hinein', () => {
+    const f = funnelShape(0.4, win, btn, 20, 18)
+    const d = funnelPath(f, 8)
+    expect(d.startsWith('M')).toBe(true)
+    expect(d.endsWith('Z')).toBe(true)
+    expect(d.split('L').length).toBe(18)
+    const c = funnelContent(f)
+    expect(c.top).toBe(f.top)
+    expect(c.top + c.height).toBeCloseTo(f.bottom)
+    expect(c.width).toBeLessThanOrEqual(Math.max(f.topWidth, f.bottomWidth))
+  })
+})
+
+describe('fitIndex (Übergabe an den Knopf)', () => {
+  const win = { left: 20, top: 60, width: 350, height: 240 }
+  const btn = { left: 160, top: 8, width: 52, height: 36 }
+
+  it('findet das erste Bild, in dem die Form genau der Knopf ist', () => {
+    const shapes = [0, 0.5, 0.9, 1, 1].map((c) => funnelShape(c, win, btn, 20, 18))
+    expect(fitIndex(shapes, btn)).toBe(3)
+  })
+
+  it('misst, wie weit die ganze Form zu ist, an der Kante, die am weitesten weg ist', () => {
+    expect(shapeClosed(funnelShape(0, win, btn, 20, 18), win, btn)).toBe(0)
+    expect(shapeClosed(funnelShape(1, win, btn, 20, 18), win, btn)).toBe(1)
+    // die Oberkante ist schon am Knopf, die Unterkante noch nicht
+    const half = funnelShape(0.7, win, btn, 20, 18, 0.5)
+    expect(half.top).toBe(btn.top)
+    expect(shapeClosed(half, win, btn)).toBeLessThan(0.5)
+  })
+
+  it('nimmt sonst das Bild, das dem Knopf am nächsten kommt', () => {
+    const shapes = [0, 0.5, 0.9, 0.95, 0.9].map((c) => funnelShape(c, win, btn, 20, 18))
+    expect(fitIndex(shapes, btn)).toBe(3)
+  })
+})
+
+describe('follow (Nachlaufen)', () => {
+  it('hinkt hinterher, schwingt über und endet genau am Ziel', () => {
+    const goal = Array.from({ length: 40 }, (_, i) => Math.min(1, i / 10))
+    const got = follow(goal, 16)
+    expect(got[5]).toBeLessThan(goal[5])
+    expect(Math.max(...got)).toBeGreaterThan(1)
+    expect(got.at(-1)).toBe(1)
+  })
+})
