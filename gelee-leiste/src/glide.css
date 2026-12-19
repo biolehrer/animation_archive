@@ -1,0 +1,85 @@
+/* gleitende Markierung (lib/glide.ts): ein eigenes Element unter den Knöpfen wandert zur gewählten Möglichkeit */
+.glides {
+  position: relative;
+}
+.glides > :not(.seg-glide, .seg-hover),
+.hover-glides > :not(.seg-glide, .seg-hover) {
+  position: relative;
+  z-index: 1;
+}
+.hover-glides {
+  position: relative;
+}
+/* heller Grund unter dem Mauszeiger (lib/glide.ts, hoverGlide): wächst aus dem Eintrag, gleitet zum nächsten, vergeht */
+.hover-glides > .seg-hover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--surface-2);
+  pointer-events: none;
+  opacity: 0;
+  scale: 0.92;
+  transition:
+    transform var(--dur-snappy) var(--spring-snappy),
+    width var(--dur-snappy) var(--spring-snappy),
+    height var(--dur-snappy) var(--spring-snappy),
+    opacity 0.18s ease-out,
+    scale var(--dur-snappy) var(--spring-snappy);
+}
+.hover-glides > .seg-hover.shown {
+  opacity: 1;
+  scale: 1;
+}
+/* Die Markierung ist ein Tropfen (lib/liquid.ts): Lage, Dehnung und Anheben rechnet JavaScript Bild für Bild und setzt
+   sie als transform; hier nur Aussehen. */
+.glides > .seg-glide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  transition:
+    opacity 0.15s,
+    box-shadow 0.25s ease-out,
+    background-color 0.25s ease-out;
+}
+/* angehoben: dieselbe Farbe, nur ein weicher Schatten darunter, als läge er etwas höher */
+/* Stoßwelle im Tropfen (lib/shock.ts): Umriss in seiner Farbe, über seiner Fläche, darf oben und unten hinausragen */
+svg.shock {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.glides > .seg-glide.lifted {
+  box-shadow:
+    var(--shadow-card),
+    0 6px 16px rgb(0 0 0 / 0.14);
+}
+/* unter dem Tropfen erscheinen die Knöpfe vergrößert (Lupe, lib/glide.ts setzt transform je Bild): dabei kein Übergang
+   auf transform, sonst hinkt die Lupe hinterher */
+.glides.bending > :not(.seg-glide, .seg-hover) {
+  transition-property: color, background-color !important;
+}
+/* beim Ziehen färbt sich schon der Knopf unter dem Tropfen, der bisher gewählte nicht mehr (--unpicked: seine Farbe,
+   wenn er nicht gewählt ist) */
+.glides.dragging > :is([aria-current='page'], [aria-pressed='true'], [aria-checked='true']):not(.under) {
+  color: var(--unpicked, var(--ink)) !important;
+}
+.glides.dragging > .under {
+  color: var(--accent) !important;
+}
+svg.shock {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+[data-liquid] {
+  touch-action: pan-y;
+}
