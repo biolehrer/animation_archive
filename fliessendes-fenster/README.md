@@ -1,19 +1,19 @@
 # Fließendes Fenster
 
-Ein Knopf verwandelt sich beim Tippen flüssig in sein Fenster und beim Schließen wieder zurück. Das Fenster fließt wie aus einer Flasche aus dem Knopf, sein Inhalt verformt sich mit und bleibt immer innerhalb der Form. Vorbild waren die Musik-App und Liquid Glass von Apple, allerdings ohne die Glas-Optik. In Momozì 2 nutzen das die Knöpfe der Kopfzeile (HSK, Serie, XP).
+Ein Knopf verwandelt sich beim Tippen flüssig in sein Fenster und beim Schließen wieder zurück. Das Fenster fließt wie aus einer Flasche aus dem Knopf, sein Inhalt verformt sich mit und bleibt immer innerhalb der Form. Vorbild waren die Musik-App und Liquid Glass von Apple, allerdings ohne die Glas-Optik. In Momozì 2 nutzen das die Knöpfe der Kopfzeile (HSK, Serie, XP) und, als Variante „Glasstück“, die Zeilen von Listen (etwa Nachfragen in den Optionen).
 
 Die Reihe, in der der Knopf sitzt, schwingt dabei mit. Das ist eine eigene Animation: [Wackelleiste](../wackelleiste/). Beide gehen ohne einander.
 
-Der Code stammt aus Momozì 2 (Svelte 5, Stand 18.12.2026) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
+Der Code stammt aus Momozì 2 (Svelte 5, Stand 19.12.2026, PR #386) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
 
-Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
+Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4), Variante für Listen: [filme/liste-handy.mp4](filme/liste-handy.mp4) und [filme/liste-ipad.mp4](filme/liste-ipad.mp4). Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
 
 ## Dateien
 
 | Datei | Inhalt |
 |---|---|
 | `src/lib/motion.ts` | Federn: `spring(response, bounce)` liefert Dauer und Kurve, dazu `cssEase`, `still()` für „Bewegung reduzieren“ |
-| `src/lib/morph.ts` | Rechnung ohne DOM: Flaschenform (`funnelShape`, `FLASK`), Umriss als SVG-Pfad (`funnelPath`), Übergabestellen (`fitIndex`, `shapeClosed`), Nachlauf (`follow`), einfacher Morph für andere Fenster (`morphStart`, `morphAt`) |
+| `src/lib/morph.ts` | Rechnung ohne DOM: Flaschenform (`funnelShape`, `FLASK`), Umriss als SVG-Pfad (`funnelPath`), Übergabestellen (`fitIndex`, `shapeClosed`), Nachlauf (`follow`), Glasstück für Listen (`GLASS`, `funnelShapeFrom`), Tropfen-Trägheit (`inertia`, `stretchShape`), einfacher Morph für andere Fenster (`morphStart`, `morphAt`) |
 | `src/lib/sheet-swipe.ts` | Fenster mit dem Finger wegziehen: wann ein Zug schließt, Endgeschwindigkeit |
 | `src/components/Popup.svelte` | Ablauf im DOM: `funnel()`, `FOLD`, `trimmed()`, `come`/`go` (Svelte-Übergänge) |
 | `src/lib/*.test.ts` | Tests der Rechnung (`npm install && npm test`) |
@@ -26,6 +26,29 @@ Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). 
 4. **Alles wird im selben `requestAnimationFrame`-Schritt gezeichnet**: Form, Schatten, Bänder und Beschriftung. Die Werte sind vorher in 4-ms-Schritten berechnet. Die Uhr ist `currentTime` einer leeren Web Animation auf der Ebene, nicht `performance.now()`.
 5. Übergabe ohne Überblenden: Beim Schließen endet die Ebene genau dann, wenn die Form dem Knopf auf 1 px gleicht (`fitIndex`), beim Öffnen, wenn die Form zur Ruhe gekommen ist (|Wert| ≤ 0,007). Das echte Fenster bzw. der Knopf wird schon 100 ms vorher unter der Ebene sichtbar, sonst fehlt am Handy ein Bild lang alles. Die Ebene verschwindet mit `display: none` und wird erst 300 ms später entfernt.
 6. Die Beschriftung des Knopfs entsteht in der Form: Deckkraft über `ramp(whole, 0.8, 0.98)`, Größe 0,6 → 1. `whole` ist die geometrische Geschlossenheit (`shapeClosed`), nicht die Zeit. Die Farbe der Fläche mischt sich ab `whole` 0,5 vom Fenster zum Knopf.
+
+## Variante Glasstück (Fenster aus Listenzeilen)
+
+Abgestimmt am 19.12.2026 in elf Entwürfen. Eine breite Zeile, deren Fenster woanders steht, passt nicht zur Flasche: Die Form wurde lang gezogen und der Inhalt auf Zeilenbreite gezerrt.
+
+1. **Form `GLASS`** statt `FLASK`: Kanten und Breiten laufen fast gleichmäßig, die vordere Kante ist nur ein wenig voraus. Steht das Fenster über der Zeile, wird gespiegelt gerechnet (`funnelShapeFrom`). Eckige Zeilen beginnen als abgerundetes Stück etwas innerhalb der Zeile (`lift`), wie eine markierte Zeile.
+2. **Inhalt gedämpft gedehnt:** Wird die Form schmaler, folgt er ganz. Wird sie breiter, als er hoch ist, zieht er sich nur zum Teil mit: `sx = min(voll, sy · (voll/sy)^0.6)`. Ganz mitgezogen wirkte er zerrissen, gar nicht mitgezogen wie ein Bild, das nur kleiner wird.
+3. **Trägheit wie ein Tropfen** (`inertia`, `stretchShape`): Die Dehnung folgt dem Tempo der Formmitte über eine Feder. Im Lauf wird die Form länger und schmaler, beim Anhalten federt sie kurz gestaucht zurück. Zum Knopf hin läuft das aus (`1 − ramp(whole, 0.8, 1)`), damit die Übergabe sitzt. Beim Öffnen übernimmt das Fenster erst, wenn auch die Dehnung ruht.
+4. **Die Zeile ist fort,** solange ihr Fenster offen ist (Deckkraft 0). Ihr Platz schließt sich über einen federnden negativen `margin-bottom`, so rückt auch der Rest der Seite nach. Beim Schließen öffnet er sich wieder, bis das Fenster ankommt.
+5. **Durchsichtige Zeilen** geben der Form die Farbe der Fläche darunter (`surfaceOf`), ohne Rand. Sonst scheint die Zeile vor der Übergabe durch, und die Beschriftung steht doppelt.
+6. **Lage:** Das Fenster steht mittig über dem Inhalt, nicht über dem ganzen Bildschirm (neben einer Seitenleiste rückte es sonst zu ihr hin). Am Handy steht es mittig statt unten an der Tab-Leiste, damit man die Liste nachrücken sieht.
+
+| Was | Wert |
+|---|---|
+| Federn Öffnen (`SOFT`, Ober- / Unterkante) | `spring(0.5, 0.18)` / `spring(0.56, 0.22)` |
+| Federn Schließen | `spring(0.36, 0)` / `spring(0.4, 0)`, beide `trimmed` |
+| `GLASS` | top 1.15, drop 1.05, squeeze 1, over 0.12 |
+| Inhalt mitdehnen (`STRETCH`) | 0.6 |
+| Trägheit (`INERTIA`) | gain 0.06 je px/ms, max 0.15, Feder 0.21 s, Dämpfung 0.5 |
+| Platz schließen / öffnen | `spring(0.56, 0.1)` ab halber Lösezeit / `spring(0.4, 0)` bis zur Landung |
+| Inhalt beim Schließen | Deckkraft `1 − ramp(whole, 0.55, 0.85)` (mit der ganzen Form, sonst bleibt eine leere Fläche) |
+
+Verworfen: die Zeile gedämpft stehen lassen (der alte Knopf blieb sichtbar), ein leerer Platz ohne Nachrücken, Nachrücken mit kräftigem Nachschwingen oder als Welle („too much“). Bewegungsunschärfe wurde gar nicht erst gebaut, weil 32 Bänder mit je einem Weichzeichner am iPad ruckeln würden.
 
 ## Abgestimmte Werte
 
