@@ -1,0 +1,30 @@
+/* Handrolle: Papierbündel um den Stab (aus Momozì 2, views/Path.svelte). --paper, --paper-edge: Farben des Papiers und
+   seiner Randstreifen (7 px). */
+/*
+ * Papier, das noch um den Stab gewickelt ist: ein Zylinder in Papierfarbe mit den Randstreifen oben und unten, so dick,
+ * wie noch Papier aufgerollt ist (--bundle-r), mit Fasern, die beim Rollen mitlaufen (--bundle-spin), und einem
+ * weichen Schatten auf das offene Papier. Der Stab selbst schaut nur oben und unten mit den Knäufen heraus.
+ */
+.bundle {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  top: -7px;
+  bottom: -7px;
+  left: calc(100% - 8px - var(--bundle-r, 8px));
+  width: calc(2 * var(--bundle-r, 8px));
+  translate: var(--rod-dx, 0px) 0;
+  opacity: var(--bundle-o, 1);
+  border-radius: 5px / 3px;
+  background:
+    linear-gradient(90deg, rgb(70 45 20 / 0.34), rgb(70 45 20 / 0.06) 22%, rgb(255 255 255 / 0.5) 38%, rgb(255 255 255 / 0) 55%, rgb(70 45 20 / 0.12) 78%, rgb(70 45 20 / 0.4)),
+    repeating-linear-gradient(90deg, rgb(90 60 30 / 0.07) 0 1px, transparent 1px 5px) var(--bundle-spin, 0px) 0 / 100% 100%,
+    linear-gradient(var(--paper-edge) 7px, var(--paper) 7px calc(100% - 7px), var(--paper-edge) calc(100% - 7px));
+  box-shadow:
+    -5px 0 9px -4px rgb(60 40 20 / 0.32),
+    inset 0 0 0 0.5px rgb(60 40 20 / 0.18);
+  pointer-events: none;
+}
+.paper.rolling .bundle {
+  display: block;
+}
