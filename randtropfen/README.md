@@ -17,7 +17,7 @@ Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). 
 
 ## So funktioniert es
 
-- **Eingabe** ist nur der Anteil des Wegs `share` (0 bis 1) und die Seite. In Momozì 2 zählen die ersten 40 px Zug nicht, danach reichen 150 px bis „Loslassen“.
+- **Eingabe:** der Anteil des Wegs `share` (0 bis 1), die Seite und `ready` (Loslassen gilt). In Momozì 2 zählen die ersten 40 px Zug nicht, danach reichen 150 px. Gegen versehentliches Auslösen beim schnellen Wischen gilt `ready` erst, wenn die Rolle vor dem Aufsetzen 300 ms am Rand stand und der Finger weit genug gezogen 150 ms ruhig bleibt (langsamer als 0,5 px/ms). Lässt er im Schwung los, passiert nichts (`PULL_GUARD` in `roll.ts` von Momozì 2).
 - **Form als Abstandsfeld:** Der Rand ist eine Halbebene, der Tropfen eine Kapsel (Pille). Beide werden mit einem weichen Minimum (polynomielles smooth-min, Stärke `melt`) zu *einer* Form vereinigt. So gibt es nie zwei Objekte, die sich überblenden: Die Wölbung im Rand wird zum Hals, der Hals wird dünn und reißt, und die Kapsel streckt sich zur Pille. Der Umriss wird je Stelle längs der Achse per Bisektion gesucht (90 Stützstellen, zur Spitze hin dichter) und als SVG-Pfad gezeichnet.
 - **Ablauf über den Anteil** (`DROP`): bis 0,4 wächst der Radius; ab 0,2 löst sich die Kapsel vom Rand und ist bei 0,74 frei; ab 0,4 streckt sie sich zur Pille, fertig bei 0,94; die Verschmelzung nimmt ab 0,4 ab und ist bei 0,8 weg. Der Hals reißt bei etwa 0,7, also vor „Loslassen“.
 - **Federn je Bild** (requestAnimationFrame, 4-ms-Unterschritte): Der gezeigte Anteil folgt dem Finger über eine Feder, darum fließt der Tropfen beim Zurückziehen und Loslassen weich in den Rand zurück.
