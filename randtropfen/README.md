@@ -13,6 +13,7 @@ Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). 
 | `src/lib/drop.ts` | Form ohne DOM: `dropShape` (Form zum Anteil des Wegs), `dropStretch` (Trägheit bei gleicher Fläche), `dropAttached` (hängt der Hals noch?), `dropField`, `dropPath` (SVG-Pfad), `springStep` (Federschritt) |
 | `src/lib/motion.ts` | Federn und Übergänge (`CALM`, `EXIT_MS`, `still()` für „Bewegung reduzieren“) |
 | `src/components/PullDrop.svelte` | Darstellung: Federn je Bild, SVG-Form, Schrift, Welle, Anschwellen |
+| `src/components/EdgeDrop.svelte` | Variante Knopf aus dem Rand: bildet sich von selbst, Tipp mit Welle (siehe unten) |
 | `src/lib/drop.test.ts` | Tests der Rechnung (`npm install && npm test`) |
 
 ## So funktioniert es
@@ -27,6 +28,16 @@ Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). 
 - **Schrift:** Pfeil und Text tauchen erst im gelösten Tropfen auf, klein, unscharf und blass in seiner Mitte. Sie wachsen gleichmäßig mit ihm (Anteil 0,58 bis 0,8) und werden nie größer als er.
 - **Bestätigung (Welle):** Ist weit genug gezogen, wächst ein Kreis in der Akzentfarbe vom Pfeil aus durch die Pille, beschnitten auf ihre Form (Feder 0,42 s). Die Schrift liegt doppelt übereinander, die helle Kopie ist auf denselben Kreis beschnitten (`clip-path: circle()`) und wechselt so genau an der Kante der Welle die Farbe. Gleichzeitig wird aus dem Pfeil ein Haken, „Loslassen“ blendet unscharf ein, und die Pille schwillt kurz an (gut 5 %).
 - **Nach dem Loslassen** behält der Tropfen Text und Farbe, bis er im Rand verschwunden ist. Die Farbe wird beim Ziehen vom Elternelement gelesen und festgehalten, weil die nächste Rolle eine andere Akzentfarbe mitbringt.
+
+## Variante „Knopf aus dem Rand“ (Zurück zu Momo)
+
+In Momozì 2 seit dem 19.12.2026 (PR #399): Wischt man die Station, an der Momo sitzt, aus dem Bild, bildet sich am Rand der Rolle ein Tropfen mit Momo und dem Namen der Station; ein Tipp holt sie zurück. Film: [filme/zurueck-zu-momo.mp4](filme/zurueck-zu-momo.mp4) (hell und dunkel, echtes Tempo, dann langsam).
+
+- **Auslöser ohne Finger:** `side` (linker oder rechter Rand oder keiner). Der Anteil folgt dem Ziel 0 oder 1 mit einer etwas langsameren Feder (0,75 s, Nachschwingen 0,12), damit man Wölbung, Hals und Abriss sieht. Abriss-Ruck, Trägheit, Schatten und Schrift wie beim Ziehen.
+- **Flachere Wölbung:** `dropShape(p, size, melt)` mit `melt` 2,6 statt 3,4, weil die Pille nah an der Unterkante der Fläche sitzt; sonst hinge die Wölbung darüber hinaus. Pille 34 px hoch, 22 px vom Rand, 26 px über der Unterkante.
+- **Tipp:** Welle der Einheitsfarbe vom Pfeil aus und Anschwellen wie bei „Loslassen“. Der Tropfen bleibt stehen, bis die Welle fast durch ist (85 %), und fließt erst dann mit der Farbe zurück in den Rand. Die Aktion (Rolle gleitet zurück) startet sofort.
+- **Seitenwechsel:** Wird der Knopf am anderen Rand gebraucht, fließt er erst ganz in den alten Rand zurück und bildet sich dann am neuen.
+- **Treffer:** ein unsichtbarer echter Knopf an der Stelle der fertigen Pille (Tastatur, Screenreader), erst antippbar, wenn der Tropfen fast gelöst ist.
 
 ## Abgestimmte Werte
 
