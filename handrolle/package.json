@@ -1,0 +1,16 @@
+{
+  "name": "handrolle",
+  "private": true,
+  "type": "module",
+  "description": "Handrolle: eine Schriftrolle rollt ruhig im sichtbaren Teil auf und ein, mit Papierbündel am Stab (aus Momozì 2)",
+  "license": "MIT",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "svelte": "^5.59.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

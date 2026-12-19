@@ -8,6 +8,7 @@ Fertig abgestimmte Animationen zum Wiederverwenden in späteren Projekten. Jede 
 | [wackelleiste](wackelleiste/) | Eine Reihe von Knöpfen als weiche Feder-Kette: Nachbarn rutschen in Lücken, dehnen sich und schwingen abklingend nach | Momozì 2, Dezember 2026 | TypeScript, Web Animations |
 | [randtropfen](randtropfen/) | Ein Hinweis bildet sich wie ein Wassertropfen aus dem Bildschirmrand, wird zur Pille und bestätigt mit einer Farbwelle; auch als Knopf, der sich von selbst aus dem Rand bildet | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG (Abstandsfeld) |
 | [gelee-leiste](gelee-leiste/) | Markierung in Auswahlfeldern und Menüleiste als Gelee-Tropfen zum Tippen, Ziehen und Wischen; weicher Rand mit Stoßwelle beim Anprall; Seiten gleiten beim Wischen der Menüleiste mit | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
+| [handrolle](handrolle/) | Eine Schriftrolle rollt ruhig nur im sichtbaren Teil auf und ein, das noch eingerollte Papier liegt als Zylinder um den Stab und wird dünner | Momozì 2, Dezember 2026 | TypeScript, CSS (clip-path) |
 
 ## Neue Animation ablegen
 
