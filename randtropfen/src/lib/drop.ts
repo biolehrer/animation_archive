@@ -1,7 +1,8 @@
-// Der Hinweis „Nächste Rolle“ am Rand der Rolle: Er bildet sich wie ein Wassertropfen aus dem Rand. Rand und Pille
-// sind Abstandsfelder, die weich ineinanderfließen (wie Quecksilber): Erst wölbt sich der Rand breit und flach, daraus
+// Ein Knopf, der sich wie ein Wassertropfen aus dem Rand der Rolle bildet („Zurück zu Momo“). Rand und Pille sind
+// Abstandsfelder, die weich ineinanderfließen (wie Quecksilber): Erst wölbt sich der Rand breit und flach, daraus
 // wächst der Tropfen, zieht einen Hals, der reißt, und streckt sich zur Pille mit Text. Weil es eine einzige Form ist,
-// gibt es keine Nähte zwischen Wölbung, Hals und Tropfen. Hier nur die Form und die Feder, die dem Finger folgt.
+// gibt es keine Nähte zwischen Wölbung, Hals und Tropfen. Hier nur die Form und die Feder; Darstellung in
+// components/PullDrop.svelte (am Finger) und EdgeDrop.svelte (Knopf).
 
 /** Lage der Pille, wenn sie ganz gelöst ist (px): Breite, Höhe, Abstand zum Rand */
 export interface DropSize {
@@ -43,7 +44,8 @@ export interface DropShape {
   melt: number
 }
 
-export function dropShape(p: number, size: DropSize): DropShape {
+/** `melt` wie `DROP.melt`: kleiner für Knöpfe nah an der Unterkante, damit die Wölbung nicht über sie hinausragt */
+export function dropShape(p: number, size: DropSize, melt = DROP.melt): DropShape {
   const R = size.height / 2
   const grown = smooth(ramp(p, 0, DROP.swell))
   const r = R * grown
@@ -51,7 +53,7 @@ export function dropShape(p: number, size: DropSize): DropShape {
     r,
     near: lerp(-DROP.sunk * r, size.gap, smooth(ramp(p, DROP.leave, DROP.free))),
     straight: Math.max(0, size.width - size.height) * smooth(ramp(p, DROP.stretch, DROP.long)),
-    melt: R * DROP.melt * grown * (1 - smooth(ramp(p, DROP.thin, DROP.dry))),
+    melt: R * melt * grown * (1 - smooth(ramp(p, DROP.thin, DROP.dry))),
   }
 }
 

@@ -13,6 +13,7 @@ Film: [filme/handy.mp4](filme/handy.mp4). Jede Szene läuft in echtem Tempo, ein
 | `src/lib/liquid.ts` | Tropfen-Physik ohne DOM: `advance` (Federn, weiche Wände, zwei Kanten), `shapeOf`, `edgesOf`, `leanShift`, `wallShift`, `overrun`, `pickIndex`, `lensScale`, `frameStretch` und die Schleife `liquid(draw, landed, bumped)` |
 | `src/lib/shock.ts` | Stoßwelle: `shockAt` (Dicke je Stelle und Zeit), `shockPath` (SVG-Umriss), `dropShadowOf` (box-shadow → drop-shadow), `shockWave(host)` (zeichnet sie im Element) |
 | `src/lib/jelly.ts` | Feder-Kette für die Welle durch die Knöpfe (wie im Ordner [wackelleiste](../wackelleiste/)) |
+| `src/lib/tab-pager.ts` | Seiten mitschieben: Seiten der Reiter als Streifen, der mit dem Tropfen gleitet (siehe unten); `spring.ts` Federschritt |
 | `src/lib/glide.ts` | An eine Leiste hängen: `glide`, `glideWith`, `glideTabs` (Svelte-Attachments), Gesten, Lupe, Farbe beim Ziehen, Welle, Leiste gibt nach |
 | `src/lib/motion.ts`, `src/lib/haptics.ts` | Federn und `still()` („Bewegung reduzieren“); Vibrieren (`hapticBump` nach Stärke) |
 | `src/glide.css` | Was die Leiste und der Tropfen an CSS brauchen (Farben `--accent`, `--accent-soft`, `--ink`, `--shadow-card`) |
@@ -30,6 +31,17 @@ Film: [filme/handy.mp4](filme/handy.mp4). Jede Szene läuft in echtem Tempo, ein
 - **Gesten:** `touch-action: pan-y` auf der Leiste, Ziehen erst ab 8 px seitlich, senkrecht scrollt die Seite. Greift man den Tropfen, hebt er sich sofort; zieht man, färbt sich der Knopf darunter schon (`.under`), an jedem neuen Knopf eine Rast. Losgelassen landet er dort, wohin sein Schwung trägt (`pickIndex`, 0,1 s), und klickt den Knopf; der Klick, den der Browser nach dem Ziehen schickt, wird geschluckt.
 - **Lupe:** Knöpfe unter dem angehobenen Tropfen bis 16 % größer (`lensScale`). Leiste gegriffen 1,5 % größer.
 - **Menüleiste am Handy:** In Ruhe eine kleine Pille hinter dem Symbol, angehoben wächst der Tropfen über den ganzen Reiter (`lens`); an der Wand wächst er nach innen (`wallShift`).
+
+## Seiten mitschieben (Menüleiste)
+
+In Momozì 2 seit dem 19.12.2026 (PR #399). Wischt man über die Menüleiste, liegen die Seiten der Reiter nebeneinander und gleiten mit dem Tropfen; die nächste Seite kommt von der Seite, auf der ihr Reiter liegt. Film: [filme/seiten-wischen.mp4](filme/seiten-wischen.mp4).
+
+- **Kopplung:** `glideWith(..., track)` meldet in jedem Bild die Lage des Tropfens als Bruchteil der Plätze (`tabFraction`, 1,5 = zwischen zweitem und drittem) und wie weit er angehoben ist, bis er nach dem Loslassen steht; dann `null`. Die Seiten haben keine eigene Feder für die Lage: Sie übernehmen den Schwung des Tropfens.
+- **Nur eine Seite echt:** Der Router zeigt immer eine Seite. Braucht die Lage eine Nachbarseite, die es noch nicht gibt, wird die echte Seite zur Element-Kopie (fest an ihrer Stelle, `inert`) und der Router wechselt. Nach dem Loslassen wird die Seite echt, auf der der Tropfen landet, alle Kopien verschwinden.
+- **Abheben:** Angehoben (Feder 0,45 s, ohne Nachschwingen) werden die Seiten 3,5 % kleiner, mit 10 px Spalt über einem 5 % dunkleren Grund, kleinen Ecken (12 px) und leichtem Schatten. Jede Seite ist auf ihr Blatt beschnitten (`clip-path`, in Element-Koordinaten).
+- **Nachziehen:** Der Inhalt unter der Kopfzeile folgt einer Feder (0,34 s, Nachschwingen 0,45) und bleibt um 14 % des Abstands zurück, höchstens 40 px; beim Ankommen wippt er einmal nach.
+- **Verworfen:** nur Überblenden beim Wechsel (Bio: „sollen richtig nach links und rechts gezogen werden“); starkes Verkleinern mit großen Ecken (12 %, 36 px: „sieht aus wie der App-Umschalter, sollen nur Seiten sein“); dunkler Grund mit 14 %.
+- **Falle:** Die verschobene echte Seite ragt rechts über den Bildschirm. Am Handy zoomt der Browser dann heraus und die Leiste wird breiter: Während des Wischens `overflow-x: clip` an der App-Fläche.
 
 ## Verworfen (und warum)
 
