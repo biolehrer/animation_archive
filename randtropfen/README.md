@@ -2,7 +2,7 @@
 
 Ein Hinweis bildet sich wie ein Wassertropfen aus dem Bildschirmrand, ähnlich wie bei der Action-Taste am iPhone, und wird zur Pille mit Pfeil und Text. In Momozì 2 erscheint er, wenn man die Schriftrolle über ihr Ende hinauszieht („Nächste Rolle“ / „Vorige Rolle“). Ist weit genug gezogen, läuft die Farbe als Welle durch die Pille, und sie zeigt „Loslassen“.
 
-Der Code stammt aus Momozì 2 (Svelte 5, Stand 18.12.2026). Die Rechnung (`drop.ts`) läuft überall unverändert. Die Darstellung steht in `PullDrop.svelte`. Sie braucht ein `Icon`-Bauteil, das hier fehlt (Pfeil, Haken), und die Farben `--surface`, `--u` (Akzent), `--unit-ink` (Schrift auf dem Akzent) und `--shadow-float-filter`.
+Der Code stammt aus Momozì 2 (Svelte 5, Stand 18.12.2026). Dort ist er seit dem 19.12.2026 wieder entfernt: Die Animation gefiel, aber die Geste (über das Ende einer Scrollfläche weiterziehen) fühlte sich in der Bedienung nicht sauber an, und Pfeile reichten. Für andere Auslöser (Knopf halten, Wischen am Bildschirmrand) bleibt der Tropfen brauchbar; die Lehren zur Bedienung stehen unter Stolperfallen. Die Rechnung (`drop.ts`) läuft überall unverändert. Die Darstellung steht in `PullDrop.svelte`. Sie braucht ein `Icon`-Bauteil, das hier fehlt (Pfeil, Haken), und die Farben `--surface`, `--u` (Akzent), `--unit-ink` (Schrift auf dem Akzent) und `--shadow-float-filter`.
 
 Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). Zuerst wird halb gezogen und zurückgenommen, dann ganz gezogen und losgelassen, zuletzt kurz angezogen. Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
 
@@ -60,6 +60,8 @@ Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4). 
 - **Abriss erkennen:** `dropAttached` tastet das Feld längs der Achse ab. Nur der Wechsel von „hängt“ zu „frei“ bei positivem Tempo löst den Stoß aus, sonst wabbelt es auch beim Zurückziehen.
 - **SVG-Farbverläufe:** `stop-color="var(--x)"` als Attribut funktioniert nicht, Variablen nur über `style`.
 - **Eigene Variable überschreiben und wieder lesen:** Wer `--u` am eigenen Element setzt, muss die Farbe vom Elternelement lesen, sonst liest er nur sich selbst.
+
+- **Bedienung über das Scroll-Ende:** Schnelle Wische lösten aus Versehen aus. Ein Schutz mit kurzem Halten (150 ms, unter 0,5 px/ms) machte die Geste fast unbenutzbar, ein lockerer (nur ab 1,2 px/ms gilt ein Wisch, Fläche 250 ms am Rand) fühlte sich immer noch nicht sauber an. Zeiten aus Touch- und Scroll-Ereignissen nicht mischen (`event.timeStamp`), sondern `performance.now()` nehmen.
 
 ## Übertragen auf ein anderes Projekt
 
