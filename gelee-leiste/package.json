@@ -1,0 +1,16 @@
+{
+  "name": "gelee-leiste",
+  "private": true,
+  "type": "module",
+  "description": "Gelee-Leiste: Markierung als wabbelnder Tropfen mit weichem Rand und Stoßwelle (aus Momozì 2)",
+  "license": "MIT",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "svelte": "^5.59.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
