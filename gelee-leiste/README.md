@@ -41,6 +41,8 @@ In Momozì 2 seit dem 19.12.2026 (PR #399). Wischt man über die Menüleiste, li
 - **Abheben:** Angehoben (Feder 0,45 s, ohne Nachschwingen) werden die Seiten 3,5 % kleiner, mit 10 px Spalt über einem 5 % dunkleren Grund, kleinen Ecken (12 px) und leichtem Schatten. Jede Seite ist auf ihr Blatt beschnitten (`clip-path`, in Element-Koordinaten).
 - **Nachziehen:** Der Inhalt unter der Kopfzeile folgt einer Feder (0,34 s, Nachschwingen 0,45) und bleibt um 14 % des Abstands zurück, höchstens 40 px; beim Ankommen wippt er einmal nach.
 - **Verworfen:** nur Überblenden beim Wechsel (Bio: „sollen richtig nach links und rechts gezogen werden“); starkes Verkleinern mit großen Ecken (12 %, 36 px: „sieht aus wie der App-Umschalter, sollen nur Seiten sein“); dunkler Grund mit 14 %.
+- **Falle (PR #400):** Der Router wechselt am Handy manchmal später als gedacht (über den Verlauf). Als echte Seite gilt deshalb immer, was der Router gerade zeigt, nicht das Ende des Wechsel-Versprechens; sonst stand die neue Seite kurz an der Stelle der alten und sprang.
+- **Falle (PR #400):** `cloneNode` übernimmt keinen Scrollstand: Kopien bekommen scrollLeft/scrollTop der Vorlage, und Ids in SVG bleiben (Verläufe, `<use>`), sonst zeichnet die Kopie falsch, sobald die echte Seite fort ist.
 - **Falle:** Die verschobene echte Seite ragt rechts über den Bildschirm. Am Handy zoomt der Browser dann heraus und die Leiste wird breiter: Während des Wischens `overflow-x: clip` an der App-Fläche.
 
 ## Verworfen (und warum)
