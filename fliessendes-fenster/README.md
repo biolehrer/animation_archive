@@ -50,6 +50,17 @@ Abgestimmt am 19.12.2026 in elf Entwürfen. Eine breite Zeile, deren Fenster woa
 
 Verworfen: die Zeile gedämpft stehen lassen (der alte Knopf blieb sichtbar), ein leerer Platz ohne Nachrücken, Nachrücken mit kräftigem Nachschwingen oder als Welle („too much“). Bewegungsunschärfe wurde gar nicht erst gebaut, weil 32 Bänder mit je einem Weichzeichner am iPad ruckeln würden.
 
+## Variante Einzelknopf (großes Fenster aus einem Knopf ohne Reihe)
+
+Abgestimmt am 19.12.2026 in fünf Entwürfen am Fenster „Alle Rollen“, das aus dem Titel der Schriftrolle kommt. Wabbeln wie Gelee wurde verworfen: Mehrere Bewegungen überschnitten sich, es wirkte weniger flüssig. Gewünscht war genau die Qualität der Kopfzeilen-Knöpfe.
+
+1. **Flasche ohne Reihe (`data-flask`):** dieselbe Form `FLASK` und dieselben Federn wie die Kopfzeile, aber ohne Feder-Kette der Nachbarn. Der Knopf wird nur unsichtbar (Deckkraft 0), sein Platz bleibt, sonst verrutscht, was neben ihm steht.
+2. **Kein Vorauseilen des Inhalts:** Nur in der Reihe eilt der Inhalt beim Schließen voraus. Bei einem großen Fenster bliebe sonst eine große leere Fläche stehen, die hell aufblitzt. Er vergeht mit der ganzen Form (`1 − ramp(whole, 0.55, 0.85)`).
+3. **Rand und Schatten kommen allmählich** (`strokeOpacity 1 − smooth(ramp(whole, 0.1, 0.65))`): Eine helle Randlinie hob sich sonst sofort hart von einer getönten Kopfzeile ab.
+4. **Federn nach Größe (`springsFor`):** Große Fenster dehnen die Dauer ihrer Federn um `k = √(Diagonale / 640)`, höchstens 1,4, auf 0,05 gerundet. Bei gleicher Dauer legte das große Fenster je Bild drei- bis viermal so viel Weg zurück wie ein kleines und wirkte, als hätte es weniger Bilder. Die Kopfzeilen-Reihe bleibt unverändert.
+
+Filme (60 fps, Bild für Bild): `filme/einzelknopf-ipad.mp4`, `filme/einzelknopf-handy.mp4`.
+
 ## Abgestimmte Werte
 
 | Was | Wert |
@@ -79,6 +90,9 @@ Verworfen: die Zeile gedämpft stehen lassen (der alte Knopf blieb sichtbar), ei
 - **Timer und Animationsuhr:** Für die Übergabe dieselbe Uhr nehmen wie für die Animation, kein `setTimeout`.
 - **`animation-direction: reverse` mit Federkurve** spielt auch die Feder rückwärts. Darum gibt es eigene Keyframes für die Gegenrichtung.
 - **Fenster mit `transition: transform`:** Eine Klasse, die `transform` ändert, muss vor dem Messen ohne Übergang gesetzt werden, sonst misst der Morph die alte Lage.
+- **Schatten nicht als Filter an einer Form, die sich jedes Bild ändert.** `filter: drop-shadow` am SVG-Pfad wurde in jedem Bild in voller Größe neu weichgezeichnet. Das waren gut 85 % der Rasterarbeit, und große Fenster ruckelten. Besser ist eine halb so große Leinwand: Dort wird die Form weit links außerhalb gefüllt, und nur ihr Schatten (`shadowBlur`, `shadowOffsetX + FAR`) fällt auf die Fläche.
+- **Bänder als Streifen in eigener Größe:** Jedes Band ist ein `overflow: hidden`-Streifen mit Drehpunkt an der Fensterecke (`transform-origin: 0 -y0`), keine ganze Kopie mit `clip-path`. Sonst rastert jedes Band das ganze Fenster.
+- **Filme mit echter Bildrate:** Eine Echtzeit-Aufnahme mit Playwright hat nur 25 fps und lässt Bilder aus. Zum Abstimmen besser jede neue Animation anhalten (`Element.prototype.animate` umhüllen, dazu `document.getAnimations()`), die virtuelle Zeit in 1/60-s-Schritten vorstellen und nach zwei rAF ein Bild aufnehmen.
 - **„Bewegung reduzieren“:** `still()` schaltet alles auf einfaches Ein- und Ausblenden.
 
 ## Übertragen auf ein anderes Projekt

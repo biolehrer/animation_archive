@@ -4,7 +4,7 @@ Fertig abgestimmte Animationen zum Wiederverwenden in späteren Projekten. Jede 
 
 | Ordner | Was | Herkunft | Technik |
 |---|---|---|---|
-| [fliessendes-fenster](fliessendes-fenster/) | Ein Knopf fließt wie aus einer Flasche zu seinem Fenster auf und wieder zurück, der Inhalt verformt sich mit; Variante Glasstück für Listenzeilen | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
+| [fliessendes-fenster](fliessendes-fenster/) | Ein Knopf fließt wie aus einer Flasche zu seinem Fenster auf und wieder zurück, der Inhalt verformt sich mit; Varianten Glasstück für Listenzeilen und Einzelknopf für große Fenster | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
 | [wackelleiste](wackelleiste/) | Eine Reihe von Knöpfen als weiche Feder-Kette: Nachbarn rutschen in Lücken, dehnen sich und schwingen abklingend nach | Momozì 2, Dezember 2026 | TypeScript, Web Animations |
 | [randtropfen](randtropfen/) | Ein Hinweis bildet sich wie ein Wassertropfen aus dem Bildschirmrand, wird zur Pille und bestätigt mit einer Farbwelle | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG (Abstandsfeld) |
 | [gelee-leiste](gelee-leiste/) | Markierung in Auswahlfeldern und Menüleiste als Gelee-Tropfen zum Tippen, Ziehen und Wischen; weicher Rand mit Stoßwelle beim Anprall | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
