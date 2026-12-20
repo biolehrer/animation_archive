@@ -4,7 +4,7 @@ Ein Knopf verwandelt sich beim Tippen flüssig in sein Fenster und beim Schließ
 
 Die Reihe, in der der Knopf sitzt, schwingt dabei mit. Das ist eine eigene Animation: [Wackelleiste](../wackelleiste/). Beide gehen ohne einander.
 
-Der Code stammt aus Momozì 2 (Svelte 5, Stand 19.12.2026, PR #386) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
+Der Code stammt aus Momozì 2 (Svelte 5, Stand 20.12.2026, PR #438) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
 
 Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4), Variante für Listen: [filme/liste-handy.mp4](filme/liste-handy.mp4) und [filme/liste-ipad.mp4](filme/liste-ipad.mp4). Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
 
@@ -93,6 +93,12 @@ Filme (60 fps, Bild für Bild): `filme/einzelknopf-ipad.mp4`, `filme/einzelknopf
 - **Schatten nicht als Filter an einer Form, die sich jedes Bild ändert.** `filter: drop-shadow` am SVG-Pfad wurde in jedem Bild in voller Größe neu weichgezeichnet. Das waren gut 85 % der Rasterarbeit, und große Fenster ruckelten. Besser ist eine halb so große Leinwand: Dort wird die Form weit links außerhalb gefüllt, und nur ihr Schatten (`shadowBlur`, `shadowOffsetX + FAR`) fällt auf die Fläche.
 - **Bänder als Streifen in eigener Größe:** Jedes Band ist ein `overflow: hidden`-Streifen mit Drehpunkt an der Fensterecke (`transform-origin: 0 -y0`), keine ganze Kopie mit `clip-path`. Sonst rastert jedes Band das ganze Fenster.
 - **Filme mit echter Bildrate:** Eine Echtzeit-Aufnahme mit Playwright hat nur 25 fps und lässt Bilder aus. Zum Abstimmen besser jede neue Animation anhalten (`Element.prototype.animate` umhüllen, dazu `document.getAnimations()`), die virtuelle Zeit in 1/60-s-Schritten vorstellen und nach zwei rAF ein Bild aufnehmen.
+- **Kein Nachrücken bei der Übergabe.** Die Ebene muss im letzten Bild genau so aussehen wie das echte Fenster, sonst springt es um einen Pixel, nachdem schon alles stillstand. Was dafür nötig war (gemessen Bild für Bild in voller Handy-Auflösung, `page.screenshot({ scale: 'device' })`; `Page.captureScreenshot` mit `clip` liefert unter der Emulation alte Bilder, ohne `clip` nur 1×):
+  - Federn nicht bei `settle` abschneiden: Der Rest (0,6 %) sprang im letzten Bild. `spring()` lässt die Abweichung im letzten Teil weich auf null schwinden.
+  - Die Kopie behält ihren Rand (`border-color: transparent`, nicht `border: none`): Bei `box-sizing: border-box` lag ihr Inhalt sonst 1 px versetzt und war 2 px breiter.
+  - Die Bänder liegen wie das echte Fenster: dieselbe Lage ohne `transform`, dann dieselbe Verschiebung (`translate(-50%, -50%)` mit Bruchteilen), Schnitte auf ganzen Pixeln. Sonst rundet der Browser einzelne Zeilen anders.
+  - Steht der Inhalt unverformt, ist er keine eigene Ebene mehr (`will-change: auto`) und liegt auf deckendem Grund. Als Ebene oder auf durchsichtigem Grund zeichnet der Browser Schrift anders.
+  - Übergabe erst, wenn die Form auf einen Viertelpixel stimmt (`restIndex`, `fitIndex`, `HANDOFF_PX`). Der SVG-Strich liegt halb außen, der CSS-Rand innen: Umriss um den halben Rand nach innen rücken (`insetShape`).
 - **„Bewegung reduzieren“:** `still()` schaltet alles auf einfaches Ein- und Ausblenden.
 
 ## Übertragen auf ein anderes Projekt
