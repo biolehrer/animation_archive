@@ -17,7 +17,7 @@ Film: [filme/handy.mp4](filme/handy.mp4). Jede Szene läuft in echtem Tempo, ein
 | `src/lib/glide.ts` | An eine Leiste hängen: `glide`, `glideWith`, `glideTabs` (Svelte-Attachments), Gesten, Lupe, Farbe beim Ziehen, Welle, Leiste gibt nach |
 | `src/lib/motion.ts`, `src/lib/haptics.ts` | Federn und `still()` („Bewegung reduzieren“); Vibrieren (`hapticBump` nach Stärke) |
 | `src/glide.css` | Was die Leiste und der Tropfen an CSS brauchen (Farben `--accent`, `--accent-soft`, `--ink`, `--shadow-card`) |
-| `src/components/TextSizeSetting.svelte` | Vorlage: Regler mit 5 Stufen, Knopf als Tropfen, Welle auch durch die rote Linie |
+| `src/components/TextSizeSetting.svelte` | Vorlage: Regler mit 5 Stufen, Knopf als Tropfen (ruhig wie die Auswahlfelder, `FIRM`), Welle auch durch die rote Linie; Vorschau wächst stufenlos mit, die Schrift der App gleitet in die Stufe |
 | `src/lib/*.test.ts` | Tests (`npm install && npm test`, Typen: `npm run check`) |
 
 ## So funktioniert es
@@ -33,6 +33,7 @@ Film: [filme/handy.mp4](filme/handy.mp4). Jede Szene läuft in echtem Tempo, ein
 - **Menüleiste am Handy:** In Ruhe eine kleine Pille hinter dem Symbol, angehoben wächst der Tropfen über den ganzen Reiter (`lens`); an der Wand wächst er nach innen (`wallShift`).
 - **Senkrecht (PR #431):** Stehen die Knöpfe untereinander (`orient`: erster und letzter Knopf liegen weiter übereinander als nebeneinander; neu bestimmt beim Platzieren und Greifen), läuft alles senkrecht. Die Maße heißen weiter nach der waagrechten Leiste (x, w entlang; y, h quer) und werden nur beim Messen und Zeichnen vertauscht: Lage, Welle durch die Knöpfe (`ripple(..., vertical)`), Stoßwelle (`shockPath(..., vertical)`, wölbt sich links und rechts), Dehnen der Leiste. Die Leiste bekommt `data-liquid='y'` mit `touch-action: pan-x`. Angehoben wächst der Tropfen auch quer, dort nur um knapp 9 % (s. u.), sonst ragte er an einer breiten Seitenleiste (Reiter 224 px in 248 px) über ihren Rand.
 - **Senkrecht ruhiger (PR #434):** Die Knöpfe der Leiste links sind breiter als hoch, der Tropfen ist in Fahrtrichtung kurz. Mit derselben Verformung wie waagrecht sah er beim Abprallen aus, als kippe er um die Querachse (Bio: „viel zu stark“). Darum dort nur ein Anteil der waagrechten Stärke (`UPRIGHT`): Dehnen und Stauchen samt Wachsen quer 0,35 (`shapeOf(b, h, k)` zeigt nur den Anteil `k` der Verformung, in Fahrtrichtung wächst er angehoben weiter ganz), Lupe 0,35, Stoß auf die Knöpfe 0,5, und die Knöpfe schwingen nur mit, ohne sich zu strecken (Keyframes nur `translate`), Stoßwelle 0,5.
+- **Wie kräftig (PR #435):** Die Stärke einer Leiste steht in einem `Feel` als Anteil der vollen: Verformung samt Wachsen quer (`jelly`), Lupe (`lens`), Stoß in die Knöpfe (`kick`), ob die Knöpfe sich dabei strecken (`stretch`), Stoßwelle (`shock`). Menüleiste und Reiter voll (`LIVELY`); Auswahlfelder und der Knopf der Schriftgröße ruhiger (`FIRM`: 0,55, Lupe, Stoß und Stoßwelle 0,6; Bio: wirkten „ein bisschen zu jelly-artig“), sie sollen fest wirken; senkrecht immer `UPRIGHT`.
 
 ## Seiten mitschieben (Menüleiste)
 
