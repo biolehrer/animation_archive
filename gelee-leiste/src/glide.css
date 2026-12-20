@@ -83,3 +83,14 @@ svg.shock {
 [data-liquid] {
   touch-action: pan-y;
 }
+
+/* Menüleiste wischen (lib/tab-pager.ts): Die Abbilder der Seiten auf der Bühne stehen still. Eingefügte Kopien würden
+   ihre Animationen sonst neu abspielen; mit Dauer 0 zeigen sie sofort ihren Endstand. */
+[data-pager] *,
+[data-pager] *::before,
+[data-pager] *::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition: none !important;
+}
