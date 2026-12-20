@@ -4,7 +4,7 @@ Ein Knopf verwandelt sich beim Tippen flüssig in sein Fenster und beim Schließ
 
 Die Reihe, in der der Knopf sitzt, schwingt dabei mit. Das ist eine eigene Animation: [Wackelleiste](../wackelleiste/). Beide gehen ohne einander.
 
-Der Code stammt aus Momozì 2 (Svelte 5, Stand 20.12.2026, PR #438) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
+Der Code stammt aus Momozì 2 (Svelte 5, Stand 20.12.2026, PR #440) und wurde dort Bild für Bild abgestimmt. Er ist eine Vorlage zum Übertragen, kein fertiges Paket: `Popup.svelte` importiert noch Bausteine aus Momozì 2 (Icon, stylus), die man im neuen Projekt ersetzt oder weglässt.
 
 Filme: [filme/handy.mp4](filme/handy.mp4) und [filme/ipad.mp4](filme/ipad.mp4), Variante für Listen: [filme/liste-handy.mp4](filme/liste-handy.mp4) und [filme/liste-ipad.mp4](filme/liste-ipad.mp4). Sie laufen mit 25 Bildern pro Sekunde, am Gerät läuft es flüssiger.
 
@@ -33,18 +33,18 @@ Abgestimmt am 19.12.2026 in elf Entwürfen. Eine breite Zeile, deren Fenster woa
 
 1. **Form `GLASS`** statt `FLASK`: Kanten und Breiten laufen fast gleichmäßig, die vordere Kante ist nur ein wenig voraus. Steht das Fenster über der Zeile, wird gespiegelt gerechnet (`funnelShapeFrom`). Eckige Zeilen beginnen als abgerundetes Stück etwas innerhalb der Zeile (`lift`), wie eine markierte Zeile.
 2. **Inhalt gedämpft gedehnt:** Wird die Form schmaler, folgt er ganz. Wird sie breiter, als er hoch ist, zieht er sich nur zum Teil mit: `sx = min(voll, sy · (voll/sy)^0.6)`. Ganz mitgezogen wirkte er zerrissen, gar nicht mitgezogen wie ein Bild, das nur kleiner wird.
-3. **Trägheit wie ein Tropfen** (`inertia`, `stretchShape`): Die Dehnung folgt dem Tempo der Formmitte über eine Feder. Im Lauf wird die Form länger und schmaler, beim Anhalten federt sie kurz gestaucht zurück. Zum Knopf hin läuft das aus (`1 − ramp(whole, 0.8, 1)`), damit die Übergabe sitzt. Beim Öffnen übernimmt das Fenster erst, wenn auch die Dehnung ruht.
+3. **Trägheit wie ein Tropfen** (`inertia`, `stretchShape`): Die Dehnung folgt dem Tempo der Formmitte über eine Feder. Im Lauf wird die Form länger und schmaler. Gerade gedämpft (`INERTIA_STILL`) kommt sie ohne Zurückfedern zur Ruhe. Zum Knopf hin läuft das aus (`1 − ramp(whole, 0.8, 1)`), damit die Übergabe sitzt. Beim Öffnen übernimmt das Fenster erst, wenn auch die Dehnung ruht.
 4. **Die Zeile ist fort,** solange ihr Fenster offen ist (Deckkraft 0). Ihr Platz schließt sich über einen federnden negativen `margin-bottom`, so rückt auch der Rest der Seite nach. Beim Schließen öffnet er sich wieder, bis das Fenster ankommt.
 5. **Durchsichtige Zeilen** geben der Form die Farbe der Fläche darunter (`surfaceOf`), ohne Rand. Sonst scheint die Zeile vor der Übergabe durch, und die Beschriftung steht doppelt.
 6. **Lage:** Das Fenster steht mittig über dem Inhalt, nicht über dem ganzen Bildschirm (neben einer Seitenleiste rückte es sonst zu ihr hin). Am Handy steht es mittig statt unten an der Tab-Leiste, damit man die Liste nachrücken sieht.
 
 | Was | Wert |
 |---|---|
-| Federn Öffnen (`SOFT`, Ober- / Unterkante) | `spring(0.5, 0.18)` / `spring(0.56, 0.22)` |
+| Federn Öffnen (`SOFT`, Ober- / Unterkante) | `spring(0.38, 0)` / `spring(0.42, 0)` |
 | Federn Schließen | `spring(0.36, 0)` / `spring(0.4, 0)`, beide `trimmed` |
 | `GLASS` | top 1.15, drop 1.05, squeeze 1, over 0.12 |
 | Inhalt mitdehnen (`STRETCH`) | 0.6 |
-| Trägheit (`INERTIA`) | gain 0.06 je px/ms, max 0.15, Feder 0.21 s, Dämpfung 0.5 |
+| Trägheit (`INERTIA_STILL`) | gain 0.06 je px/ms, max 0.15, Feder 0.21 s, Dämpfung 1 |
 | Platz schließen / öffnen | `spring(0.56, 0.1)` ab halber Lösezeit / `spring(0.4, 0)` bis zur Landung |
 | Inhalt beim Schließen | Deckkraft `1 − ramp(whole, 0.55, 0.85)` (mit der ganzen Form, sonst bleibt eine leere Fläche) |
 
@@ -65,7 +65,7 @@ Filme (60 fps, Bild für Bild): `filme/einzelknopf-ipad.mp4`, `filme/einzelknopf
 
 | Was | Wert |
 |---|---|
-| Federn Öffnen (Oberkante / Unterkante) | `spring(0.45, 0.25)` / `spring(0.52, 0.32)` |
+| Federn Öffnen (Oberkante / Unterkante) | `spring(0.34, 0)` / `spring(0.38, 0)`, ohne Überschwingen, 95 % nach gut 0,25 s |
 | Federn Schließen (Ober- / Unterkante) | `spring(0.3, 0)` / `spring(0.34, 0)`, jeweils bei 99,5 % abgeschnitten und neu skaliert (`trimmed`), damit die Landung nicht hart stoppt |
 | Flasche (`FLASK`) | top 1.7, drop 1.3, squeeze 0.6, over 0.3 |
 | Inhalt beim Öffnen | sichtbar ohne Verzögerung, Deckkraft `1 − ramp(c, 0.82, 0.97)` |
@@ -78,6 +78,7 @@ Filme (60 fps, Bild für Bild): `filme/einzelknopf-ipad.mp4`, `filme/einzelknopf
 - **Kippen (rotateX):** wirkte wie ein „billiger Taschenspielertrick“.
 - **Einsaugen wie ein Staubsauger:** negative Bildsprache.
 - **Überblenden zwischen Ebene und echtem Fenster:** sieht man als Flackern. Stattdessen gibt es eine harte Übergabe an einer Stelle, an der beide gleich aussehen.
+- **Überschwingen beim Öffnen** (`spring(0.45, 0.25)`, Listenzeilen `0.18`, Tropfen mit Zurückfedern): wirkte „billig“. Im Vergleich mit stärkerer Federung (0.4) und ohne fiel die Wahl klar auf „ohne“, für alle Fenster (20.12.2026).
 - **Nachjustieren nach der Ankunft:** Der Inhalt darf nach dem Landen nicht noch einmal wackeln. Darum landet die Form genau als fertiger Knopf.
 - **Inhalt außerhalb der Form:** Er muss immer innerhalb des verformten Fensters bleiben, auch einzelne Kästen.
 - **Fertige Kästen, die spät hereinzoomen:** Der Inhalt verformt sich von Anfang an mit, statt am Ende einzublenden.
