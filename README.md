@@ -9,6 +9,7 @@ Fertig abgestimmte Animationen zum Wiederverwenden in späteren Projekten. Jede 
 | [randtropfen](randtropfen/) | Ein Hinweis bildet sich wie ein Wassertropfen aus dem Bildschirmrand, wird zur Pille und bestätigt mit einer Farbwelle; auch als Knopf, der sich von selbst aus dem Rand bildet | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG (Abstandsfeld) |
 | [gelee-leiste](gelee-leiste/) | Markierung in Auswahlfeldern und Menüleiste als Gelee-Tropfen zum Tippen, Ziehen und Wischen; weicher Rand mit Stoßwelle beim Anprall; Seiten gleiten beim Wischen der Menüleiste mit (am Handy seitlich, an der Leiste links hoch und runter) | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
 | [handrolle](handrolle/) | Eine Schriftrolle rollt ruhig nur im sichtbaren Teil auf und ein, das noch eingerollte Papier liegt als Zylinder um den Stab und wird dünner | Momozì 2, Dezember 2026 | TypeScript, CSS (clip-path) |
+| [weiches-aufklappen](weiches-aufklappen/) | Ein aufklappbarer Abschnitt wächst mit ruhiger Feder auf und schrumpft zügig zu, der Pfeil dreht schon beim Tippen | Momozì 2, Dezember 2026 | TypeScript, Web Animations |
 
 ## Neue Animation ablegen
 
