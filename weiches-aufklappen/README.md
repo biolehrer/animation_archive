@@ -1,39 +1,65 @@
 # Weiches Aufklappen
 
-Ein `<details>` klappt nicht auf einen Schlag auf, sondern sein Inhalt wächst mit einer ruhigen Feder auf, und alles darunter rückt mit. Beim Zuklappen schrumpft er zügig wieder. Ein Pfeil in der Zusammenfassung dreht schon beim Tippen zurück, nicht erst am Ende.
+Ein aufklappbarer Abschnitt erscheint nicht auf einen Schlag. Die Fläche dehnt sich ohne Überschwingen nach unten, alles darunter rückt mit, und der Inhalt kommt in Lesereihenfolge: Zeile für Zeile blendet als Ganzes weich ein, die nächste kurz nach der vorigen, und dabei sinkt der Inhalt ein paar Pixel an seinen Platz. Vorbild war das Store-Menü auf apple.com. Beim Zuklappen blendet der Inhalt zügig aus, dann schließt sich die Höhe.
 
-Herkunft: Momozì 2 (Dezember 2026): „Mehr“ in den Optionen, Einheiten und Lektionen im Lehrplan, „Weitere Stufen“ auf der Speicher-Seite, Code zum Abtippen im QR-Fenster von Backup & Sync. Stand momozi-v2 PR #444.
+Herkunft: Momozì 2 (Dezember 2026), Stand momozi-v2 PR #510. Eingesetzt im Lehrplan (Einheiten, Lektionen), in der Grammatik, unter Kultur, im Abschlusstest, in den Optionen sowie bei „Weitere Bedeutungen“, „Mehr dazu“ und der Übersetzung in Texten. Frühere Fassung (nur Höhe mit Feder): PR #444.
 
 ## Wie es funktioniert
 
-`src/disclose.ts`, in Svelte als `{@attach disclose}` am `<details>` (in anderen Frameworks: Funktion mit dem Element aufrufen, Rückgabe beim Abbauen aufrufen).
-
-- Der Klick auf `<summary>` wird abgefangen. Beim Öffnen wird `open` sofort gesetzt, dann läuft die Höhe von der alten (`offsetHeight`) zur neuen (`scrollHeight`) als Web Animation; `overflow: hidden` schneidet den Inhalt so lange ab.
-- Beim Zuklappen läuft die Höhe zurück auf die Höhe der Zusammenfassung; `open` wird erst am Ende abgeschaltet, sonst wäre der Inhalt sofort fort.
-- Web Animations kennen keine Feder als Kurve: Die Feder wird in 20 Stützpunkte zerlegt (`offset` je Keyframe).
-- Ziel aus dem echten Zustand: geöffnet wird, wenn `open` aus ist oder gerade zugeklappt wird. So klappt der nächste Tipp auch dann zu, wenn das `<details>` von außen geöffnet wurde (etwa „Alles aufklappen“).
-- `data-closing` steht am `<details>`, solange es zuklappt. CSS für den Pfeil: `details[open]:not([data-closing]) > summary > .chev { transform: rotate(90deg) }`.
-- Bei „Bewegung reduzieren“ oder ohne Web Animations: normales Auf- und Zuklappen.
+- `src/disclose.ts`
+  - `disclose(details)` für `<details>`, in Svelte als `{@attach disclose}`. In anderen Frameworks ruft man die Funktion mit dem Element auf und ruft beim Abbauen die Rückgabe auf.
+    - Der Klick auf `<summary>` wird abgefangen. Ein Fortschritt t (0 zu, 1 offen) trägt die Höhe als Web Animation. Die Kurve wird als Stützpunkte in Keyframes gelegt, damit eine Umkehr mittendrin von der aktuellen Stelle aus weiterläuft.
+    - `open` wird beim Aufklappen sofort gesetzt und beim Zuklappen erst am Ende abgeschaltet.
+    - `data-closing` steht am Element, solange es zuklappt. Damit dreht ein Pfeil schon beim Tippen zurück.
+  - `unfold`: dasselbe als Svelte-Übergang für `{#if}`. Höhe, Innen- und Außenabstand wachsen mit, und der `gap` zum Nachbarn in Flex/Grid wird über den Außenabstand ausgeglichen (sonst springt alles darunter um den Abstand). Gemessen wird einmal je Element, sonst misst eine Umkehr mittendrin die Zwischenhöhe.
+- `src/reveal.ts`: zeigt den Inhalt zeilenweise. Eine CSS-Maske liegt über dem Inhalt.
+  - Gesucht werden Textzeilen über `Range.getClientRects`, Flächen mit eigener Farbe (Kreise, Symbole), Bilder und Ränder.
+  - Diese Stücke werden zu Zeilen nach Höhe gruppiert. Flächen gehören zur Zeile, in der ihr oberer Rand liegt.
+  - Je Bild bekommt die Maske wenige Ebenen: Fertige Zeilen oben bilden eine Ebene über die volle Breite, jede laufende Zeile eine für ihren Text und je eine für ihre Flächen.
+  - Dazu läuft `translate` von −4 px auf 0. Am Ende fällt die Maske ganz weg.
+- `src/paint-visible.ts`: für lange Listen (Lehrplan mit über 70 Einheiten). Es setzt `content-visibility: auto` an die Einträge, und als Platzhalter `contain-intrinsic-height: auto <gemessene Inhaltshöhe>`. Sonst zeichnet der Browser beim Aufklappen in jedem Bild alles darunter neu.
+- Bei „Bewegung reduzieren“ wird nur kurz übergeblendet.
 
 ## Werte
 
-| | Feder | Dauer |
-|---|---|---|
-| Aufklappen | `CALM` = spring(0.4, 0), ohne Überschwingen | ~0,4 s bis zur Ruhe |
-| Zuklappen | `exitEase` (0.4 p + 0.6 p²), zügig | `EXIT_MS` 180 ms |
-| Pfeil | CSS `var(--spring-snappy)` (spring(0.3, 0.25) als `linear()`), `--dur-snappy` 0,34 s | |
+| | Wert |
+|---|---|
+| Höhe | `cubic-bezier(0.4, 0, 0.2, 1)` in beide Richtungen, Dauer `min(560, 300 + 9·√Höhe)` ms, zu 80 % davon |
+| Zeile | 260 ms, `cubic-bezier(0.4, 0, 0.6, 1)`, nächste Zeile 28 ms später, die letzte sichtbare beginnt spätestens nach 360 ms, Beginn 40 ms nach dem Tipp |
+| Sinken | 4 px, `cubic-bezier(0.2, 0, 0.2, 1)`, so lange wie die Zeilen kommen |
+| Zuklappen | Inhalt blendet aus und ist bei 55 % der Höhe fort (smoothstep), danach schließt sich nur noch die Fläche |
+
+Aus dem Apple-Video (60 fps) abgelesen: Die Fläche dehnt sich in etwa 0,2 s. Jede Zeile blendet als Ganzes ein (kein Wischen von links), etwa 2 Bilder nach der vorigen, Spalte für Spalte. Dabei sinkt sie 1–3 px. Beim Zuklappen ist alles in etwa 0,1 s fort.
+
+## Verworfen
+
+- Nur die Höhe mit Feder und dazu einfaches Einblenden war dem Nutzer zu wenig („zeilenweise in Lesereihenfolge“).
+- Zeilen, die von links aufgezogen werden, also ein Wischen je Zeile, wichen vom Vorbild ab. Bei Apple blendet jede Zeile als Ganzes ein.
+- Überschwingen beim Aufklappen: Federnde Fenster mag der Nutzer nicht.
 
 ## Stolperfallen
 
-- Die Höhe ist keine Eigenschaft, die die Grafikkarte allein bewegt: Jedes Bild rechnet das Layout neu und zeichnet, was darunter verrückt. Auf kurzen Seiten unmerklich. Auf sehr langen Seiten (Lehrplan mit allen Stufen) bei 4-fach gedrosseltem Prozessor einzelne 33-ms-Bilder, bei 2-fach nur das erste Bild (Aufbau des Inhalts, kommt auch ohne Animation). Gemessen mit Playwright, `Emulation.setCPUThrottlingRate`, rAF-Abstände. `content-visibility: auto` an den Karten halbierte die verworfenen Bilder bei 4-fach, wurde aber nicht übernommen: Safari hat keine Scroll-Verankerung, geschätzte Höhen springen dort beim Hochscrollen.
-- Ein gemerkter Zustand (`shut`) statt `details.open` lief nach „Alles aufklappen“ auseinander: Der erste Tipp tat dann nichts.
-- `bind:open` (Svelte) bleibt richtig: `open` ändert sich wie gewohnt, nur später beim Zuklappen.
+- Inhalt zugeklappter `<details>` liefert über `Range.getClientRects` trotzdem Rechtecke. Er muss übersprungen werden (nur die `<summary>` zählt), sonst wird die Maske riesig und alles erscheint gleichmäßig.
+- Eine Fläche in der Farbe des Untergrunds darf nicht als Fläche zählen, sonst erscheint alles darauf auf einmal.
+- Zeilen unterhalb des Bildschirms dürfen nicht ins Tempo zählen. Sie kommen mit der letzten sichtbaren, sonst wirkt das Einblenden gleichförmig langsam.
+- Svelte 5: Gibt ein Übergang eine Funktion `({direction}) => config` zurück, erfährt er die Richtung auch bei `transition:`.
+- Bildrate, gemessen mit Playwright, `Emulation.setCPUThrottlingRate` und den Abständen der rAF-Aufrufe:
+  - Ohne Drossel laufen alle Fälle mit 60 Hz.
+  - Bei 4-facher Drossel verlor die Einheit im Lehrplan anfangs 12–17 Bilder. Fast alles davon war das Neuzeichnen der Seite darunter, die beim Aufziehen mitrückt. Ein Teil kam von einer Maske mit einer Ebene je Textstück.
+  - Mit wenigen Masken-Ebenen und `paint-visible` bleibt nur das erste Bild nach dem Tipp (der Aufbau des neuen Inhalts).
+  - `contain: paint` an den Karten half nicht.
+- `content-visibility` mit geschätzter Höhe ist wertlos für Safari: Safari hat keine Scroll-Verankerung, und die Seite springt beim Hochscrollen, sobald ein Eintrag erstmals gezeichnet wird.
+  - Deshalb nimmt `paint-visible` die gemessene Höhe. Sie ist die Inhaltshöhe ohne Rand und Innenabstand, denn `contain-intrinsic-height` gilt für den Inhalt. Mit `offsetHeight` wurde das Dokument je Eintrag 2 px zu lang.
+  - Gemessen wird die berechnete `height`, nicht das Rechteck, damit eine laufende Verkleinerung (Seitenwechsel) nicht mitzählt. Bei neuer Breite wird neu gemessen.
+  - Geprüft mit `overflow-anchor: none`: Sprünge 0 px, Dokumenthöhe wie ohne.
+- Messen und Filmen: Filme mit falscher Uhr (rAF, Zeitgeber und Web Animations Bild für Bild) zeigen keine Hänger. Die Bildrate misst man in Echtzeit.
 
 ## Übertragen
 
-Reines DOM, kein Framework nötig. `motion.ts` liefert `CALM`, `EXIT_MS`, `exitEase`, `still()`; in einem anderen Projekt genügen die Feder-Funktion (`springAt`) und die Abfrage `prefers-reduced-motion`.
+Reines DOM bis auf `unfold`, das Svelte-Übergänge nutzt. `motion.ts` liefert `bezier`, `FADE_MS` und `still()`. In einem anderen Projekt genügen eine Bezier-Funktion und die Abfrage `prefers-reduced-motion`. `npm install && npm test` läuft die Tests (Zeilen gruppieren, Maske, Kurve, Dauer).
 
 ## Filme
 
-- `filme/handy-lehrplan.mp4`: Einheit und Lektion auf- und zuklappen.
-- `filme/handy-weitere-stufen-und-nachfragen.mp4`: „Weitere Stufen“ auf der Speicher-Seite, danach Nachfragen als Fenster aus dem Knopf (Variante Glasstück aus `fliessendes-fenster/`).
+- `filme/handy-zeilenweise-wie-apple.mp4`: die abgenommene Fassung (zeilenweise wie bei Apple).
+- `filme/handy-lehrplan.mp4`: frühere Fassung (nur Höhe mit Feder), Einheit und Lektion.
+- `filme/handy-weitere-stufen-und-nachfragen.mp4`: frühere Fassung, „Weitere Stufen“ auf der Speicher-Seite, danach Nachfragen als Fenster aus dem Knopf (Variante Glasstück aus `fliessendes-fenster/`).
