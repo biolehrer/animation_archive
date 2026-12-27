@@ -10,6 +10,7 @@ Fertig abgestimmte Animationen zum Wiederverwenden in späteren Projekten. Jede 
 | [gelee-leiste](gelee-leiste/) | Markierung in Auswahlfeldern und Menüleiste als Gelee-Tropfen zum Tippen, Ziehen und Wischen; weicher Rand mit Stoßwelle beim Anprall; Seiten gleiten beim Wischen der Menüleiste mit (am Handy seitlich, an der Leiste links hoch und runter) | Momozì 2, Dezember 2026 | TypeScript, Svelte 5, SVG, Web Animations |
 | [handrolle](handrolle/) | Eine Schriftrolle rollt ruhig nur im sichtbaren Teil auf und ein, das noch eingerollte Papier liegt als Zylinder um den Stab und wird dünner | Momozì 2, Dezember 2026 | TypeScript, CSS (clip-path) |
 | [weiches-aufklappen](weiches-aufklappen/) | Ein aufklappbarer Abschnitt gleitet ohne Überschwingen auf, der Inhalt blendet Zeile für Zeile ein wie in Apples Menüs; zu blendet alles zügig aus | Momozì 2, Dezember 2026 | TypeScript, Web Animations, CSS-Masken |
+| [zeichen-morph](zeichen-morph/) | Ein geschriebenes chinesisches Zeichen verformt sich Strich für Strich in die Druckschrift des Geräts: Striche verschieben sich, werden dicker oder dünner und nehmen Ecken und Serifen an, ohne Überblenden; für jedes Zeichen zur Laufzeit gerechnet | Momozì 2, Dezember 2026 | TypeScript, Web Worker, WebGL (Abstandsfelder), Svelte 5 |
 
 ## Neue Animation ablegen
 

@@ -1,0 +1,1659 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts/lxgwwenkai-regular.css">
+<style>
+  html, body { margin: 0; background: #f5efe3; color: #1f1b16; font-family: 'Noto Sans', 'DejaVu Sans', sans-serif; }
+  #root { padding: 22px 36px 10px; }
+  h1 { font-size: 26px; margin: 0 0 4px; font-weight: 650; }
+  .sub { font-size: 17px; color: #7a6f60; margin: 0 0 14px; min-height: 22px; }
+  .row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .lab { width: 150px; font-size: 15px; color: #7a6f60; line-height: 1.3; }
+  .cell { background: #fffcf5; border-radius: 14px; box-shadow: 0 1px 0 #e6dccb; }
+  canvas { display: block; }
+  .phase { position: absolute; right: 40px; top: 26px; font-size: 18px; color: #b0412e; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="root"><h1 id="title"></h1><p class="sub" id="sub"></p><div class="phase" id="phase"></div><div id="rows"></div></div>
+<script type="module">
+import strokes from './data/strokes.js'
+import { sdf, paint, register, fieldWarp, assign, registerRegion, fieldStrokes, smooth, assignByMedians, skeletonPath, resample, smoothPath, sweepField, orderedCenterline, fieldSkeletal, growFields, fieldGrow, tpsRegion, setGrowLink, sampleField } from './morph.js'
+
+const INK = [0x1f, 0x1b, 0x16]
+const MIN_K = 0.75, MAX_K = 1.3
+
+function strokeInk(list) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const d of list) {
+    const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number)
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      const x = nums[i] / 1024, y = (900 - nums[i + 1]) / 1024
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+    }
+  }
+  return { x0, y0, x1, y1 }
+}
+
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
+const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t)
+// Feder wie lib/motion.ts (springAt mit weichem Ausklang)
+function springEase(response, bounce) {
+  const w = (2 * Math.PI) / response, z = 1 - bounce, wd = w * Math.sqrt(Math.max(0, 1 - z * z))
+  const x = z < 1
+    ? (t) => 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t))
+    : (t) => 1 - Math.exp(-w * t) * (1 + w * t)
+  let s = 0
+  for (let t = 0; t < 5; t += 0.001) if (Math.abs(x(t) - 1) > 0.006) s = t
+  const fade = (p) => { const u = Math.min(1, Math.max(0, (p - 0.6) / 0.4)); return 1 - u * u * (3 - 2 * u) }
+  return { ms: s * 1000, ease: (p) => (p >= 1 ? 1 : p <= 0 ? 0 : 1 - (1 - x(p * s)) * fade(p)) }
+}
+const BOUNCY = springEase(0.38, 0.35)
+// CALM-ähnlich ohne Überschwingen
+const CALM = springEase(0.4, 0)
+
+const VARIANTS = {
+  jetzt: { name: 'Jetzt: Überblenden', short: 'Jetzt', ms: 450 },
+  fliessen: { name: 'A · Fließen', short: 'A Fließen', ms: 550 },
+  welle: { name: 'B · Welle in Strichfolge', short: 'B Welle', ms: 800 },
+  feder: { name: 'C · Einrasten', short: 'C Einrasten', ms: 520 },
+  pinsel: { name: 'C · Einrasten als Pinselzug', ms: 560 },
+  wachsen: { name: 'C · Einrasten, wächst aus dem Strich', ms: 520 },
+  band: { name: 'C · Einrasten, Strich als Band', ms: 620 },
+  netz: { name: 'C · Einrasten, Band mit Netz', ms: 620 },
+  kontur: { name: 'C · Einrasten, Umriss je Strich', ms: 620 },
+  glatt: { name: 'C · Einrasten, Strich bewegt sich als Ganzes', ms: 520 },
+  einheit: { name: 'C · Einrasten, Strich verformt sich als Ganzes', ms: 520 },
+  'fliessen+': { name: 'A · Fließen (je Strich)', ms: 550 },
+  'welle+': { name: 'B · Welle (je Strich)', ms: 800 },
+  'feder+': { name: 'C · Einrasten (je Strich)', ms: 520 },
+  tusche: { name: 'D · Nasse Tusche', short: 'D Nasse Tusche', ms: 650 },
+}
+window.VARIANTS = VARIANTS
+
+const FONTS = {
+  kai: '"LXGW WenKai"',
+  serif: '"Noto Serif CJK SC"',
+}
+
+/** Zeitplan (ms) wie in der App: Umriss, Schreiben (Wort 1,5 s), Halten 350 ms, Übergang */
+export const T_WRITE = 250, WORD_MS = 1500, HOLD = 350
+
+function pace(n) {
+  // lib/stroke-pace.ts
+  const budget = WORD_MS
+  const drawing = Math.max(budget * 0.4, budget - (n - 1) * 30)
+  const speed = Math.min(12, Math.max(1.5, (n * 1000) / (3 * drawing)))
+  return speed
+}
+
+function polyLen(pts) {
+  let l = 0
+  for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+  return l
+}
+
+function makeCell(ch, fontKey, variant, S, assignMode = ASSIGN) {
+  const F = Math.round(S * 0.86)
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = S
+  const ctx = cv.getContext('2d', { willReadFrequently: true })
+  const font = FONTS[fontKey]
+  ctx.font = `${F}px ${font}`
+  const m = ctx.measureText(ch)
+  const iw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight
+  const ih = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent
+  const ox = (S - iw) / 2 + m.actualBoundingBoxLeft
+  const oy = (S - ih) / 2 + m.actualBoundingBoxAscent
+  const target = { x0: ox - m.actualBoundingBoxLeft, x1: ox + m.actualBoundingBoxRight, y0: oy - m.actualBoundingBoxAscent, y1: oy + m.actualBoundingBoxDescent }
+  const alphaOf = () => {
+    const d = ctx.getImageData(0, 0, S, S).data
+    const a = new Float32Array(S * S)
+    for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255
+    return a
+  }
+  const t0 = performance.now()
+  const K = 40
+  const valAt = (f, x, y) => {
+    const X = Math.max(0, Math.min(S - 1, Math.round(x))), Y = Math.max(0, Math.min(S - 1, Math.round(y)))
+    return f[Y * S + X]
+  }
+  // Band je Strich: Mittellinie (K Punkte, gleiche Bogenlänge) mit Breite links/rechts, geschrieben und gedruckt
+  const KB = 48
+  function bandOf(med, seeds, sdW, sdP) {
+    const tidy = (pts) => resample(smoothPath(smoothPath(resample(pts, KB), 2), 2), KB)
+    const valS = (f, x, y) => {
+      const X = Math.max(0, Math.min(S - 1.001, x)), Y = Math.max(0, Math.min(S - 1.001, y))
+      const x0 = Math.floor(X), y0 = Math.floor(Y), fx = X - x0, fy = Y - y0, i = y0 * S + x0
+      return (f[i] * (1 - fx) + f[i + 1] * fx) * (1 - fy) + (f[i + S] * (1 - fx) + f[i + S + 1] * fx) * fy
+    }
+    // bis zum Rand der Tinte verlängern, damit das Band den ganzen Strich trägt
+    const extend = (pts, f) => {
+      const out = pts.slice()
+      for (const end of [0, 1]) {
+        const a = end ? out[out.length - 1] : out[0], b = end ? out[out.length - 4] : out[3]
+        let dx = a[0] - b[0], dy = a[1] - b[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l
+        let x = a[0], y = a[1], n = 0
+        while (n < 4 * S && valS(f, x + dx * 0.5, y + dy * 0.5) < -0.3) { x += dx * 0.5; y += dy * 0.5; n++ }
+        if (end) out.push([x, y]); else out.unshift([x, y])
+      }
+      return tidy(out)
+    }
+    // Enden entlang des Tintenkamms verlängern: Schritt längs der Richtung, dann quer zur Mitte des Strichs ziehen,
+    // Richtung langsam nachführen; Schluss, wo die Tinte endet. Ein leicht schräger Haarstrich (Song) wird so ganz
+    // erfasst, statt dass die gerade Verlängerung nach wenigen Pixeln aus ihm herausläuft.
+    const ridgeExtend = (pts, f) => {
+      const out = pts.slice(), len = pts.reduce((s, q, k) => (k ? s + Math.hypot(q[0] - pts[k - 1][0], q[1] - pts[k - 1][1]) : 0), 0)
+      for (const end of [0, 1]) {
+        const a = end ? out[out.length - 1] : out[0], b = end ? out[out.length - 4] : out[3]
+        let dx = a[0] - b[0], dy = a[1] - b[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l
+        let x = a[0], y = a[1], walked = 0
+        // übliche Halbbreite des Strichs: Median über das innere Stück (das Ende kann schon in einer Kreuzung liegen)
+        const inner = pts.slice(Math.floor(pts.length * 0.25), Math.ceil(pts.length * 0.75)).map(([u, v]) => -valS(f, u, v)).filter((v) => v > 0).sort((u, v) => u - v)
+        const add = [], d0x = dx, d0y = dy, w0 = Math.max(1, inner.length ? inner[inner.length >> 1] : -valS(f, x, y))
+        const reach = Math.min(3, w0 + 1)
+        while (walked < len * 0.6 + 4) {
+          let nx = x + dx, ny = y + dy
+          // quer zur Mitte: kleinster Wert des Abstandsfelds auf der Normalen (±3 px)
+          let bo = 0, bv = valS(f, nx, ny)
+          if (-bv > w0 * 1.7 + 1) { bo = 0 } else for (let o = -reach; o <= reach; o += 0.5) { const v = valS(f, nx - dy * o, ny + dx * o); if (v < bv - 0.05) { bv = v; bo = o } }
+          if (bv > -0.3) break
+          // Kreuzung oder Knick: Tinte wird deutlich breiter oder der Kamm dreht ab → das ist ein anderer Strich
+          if (dx * d0x + dy * d0y < 0.9) break
+          if (-bv > w0 * 1.7 + 1) {
+            // Kreuzung: geradeaus weiter, solange der Strich danach mit alter Breite weiterläuft, sonst hier Schluss
+            let cx = x, cy = y, k = 0, ok = false
+            while (k < 6 * w0 + 16) { cx += dx; cy += dy; k++; const v = valS(f, cx, cy); if (v > -0.3) break; if (-v <= w0 * 1.3 + 1) { ok = true; break } }
+            if (!ok) break
+            for (let j = 1; j <= k; j++) if (j % 2 === 0) add.push([x + dx * j, y + dy * j])
+            x = cx; y = cy; walked += k
+            continue
+          }
+          nx -= dy * bo * 0.5; ny += dx * bo * 0.5
+          let tx = nx - x, ty = ny - y; const tl = Math.hypot(tx, ty) || 1
+          dx = 0.8 * dx + 0.2 * (tx / tl); dy = 0.8 * dy + 0.2 * (ty / tl); const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl
+          x = nx; y = ny; walked += 1
+          if (walked % 2 === 0) add.push([x, y])
+        }
+        add.push([x, y])
+        if (end) out.push(...add); else out.unshift(...add.reverse())
+      }
+      return tidy(out)
+    }
+    const smoothW = (ws) => {
+      // Ausreißer (Kreuzungen, Serifen quer zur Linie) dämpfen: Median über 5, dann kappen, dann weich
+      const n = ws.length, out = ws.map((w) => w.slice())
+      for (const j of [0, 1]) {
+        const col = ws.map((w) => w[j])
+        const med = col.map((_, k) => { const a = col.slice(Math.max(0, k - 2), k + 3).sort((x, y) => x - y); return a[a.length >> 1] })
+        const srt = med.slice().sort((x, y) => x - y), cap = srt[Math.floor(n * 0.75)] * BAND_CAP
+        const cl = med.map((v) => Math.min(v, cap))
+        for (let k = 0; k < n; k++) { let s = 0, c = 0; for (let d = -BAND_WS; d <= BAND_WS; d++) { const q = k + d; if (q >= 0 && q < n) { s += cl[q]; c++ } } out[k][j] = s / c }
+      }
+      return out
+    }
+    const widths = (pts, f) => smoothW(rawWidths(pts, f))
+    const rawWidths = (pts, f) => pts.map((q, k) => {
+      const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)]
+      let tx = b[0] - a[0], ty = b[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+      const nx = -ty, ny = tx
+      const march = (sg) => { let r = 0; while (r < S * 0.3 && valS(f, q[0] + sg * nx * (r + 0.25), q[1] + sg * ny * (r + 0.25)) < 0) r += 0.25; return Math.max(0.6, r) }
+      return [march(1), march(-1)]
+    })
+    const wp = extend(tidy(med), sdW)
+    const ww = widths(wp, sdW)
+    let pp, pw, mappedPlain = null
+    let path = seeds ? orderedCenterline(wp, seeds, S) : null
+    if (BAND_MAP && greg) {
+      // Mittellinie der Druckform: geschriebene Mittellinie über das Verschiebungsfeld des ganzen Zeichens in die
+      // Druckform tragen, dann an das Skelett des eigenen Teils heranziehen. Reihenfolge und Länge bleiben so erhalten.
+      const cell = S / greg.g
+      const V = (x, y) => [sampleField(greg.vx, greg.g, greg.g, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5), sampleField(greg.vy, greg.g, greg.g, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5)]
+      const R2 = (BAND_SNAP * S) ** 2
+      let mapped = wp.map(([x, y]) => {
+        let px = x, py = y
+        for (let i = 0; i < 12; i++) { const [vx, vy] = V(px, py); px = x - vx; py = y - vy }
+        return [px, py]
+      })
+      // Kandidaten: so getragen, zusätzlich auf den Schwerpunkt des eigenen Teils geschoben, und die Linie aus dem
+      // Skelett; genommen wird, was am meisten in der eigenen Tinte liegt
+      const cands = [mapped]
+      if (seeds && seeds.length) {
+        let ax = 0, ay = 0, sx = 0, sy = 0
+        for (const [x, y] of mapped) { ax += x; ay += y }
+        for (const i of seeds) { sx += i % S; sy += Math.floor(i / S) }
+        const dx = sx / seeds.length - ax / mapped.length, dy = sy / seeds.length - ay / mapped.length
+        cands.push(mapped.map(([x, y]) => [x + dx, y + dy]))
+      }
+      const inside = (pts) => pts.reduce((n, [x, y]) => n + (valS(sdP, x, y) < 1.5 ? 1 : 0), 0) / pts.length
+      let best = mapped, bs = inside(mapped) + 0.05
+      for (const c of cands.slice(1)) { const sc = inside(c); if (sc > bs) { bs = sc; best = c } }
+      mappedPlain = cands[0]
+      mapped = best
+      path = mapped.map(([px, py]) => {
+        if (seeds && seeds.length) {
+          let bd = R2, bx = px, by = py
+          for (const i of seeds) { const sx = i % S, sy = (i - sx) / S, d = (sx - px) ** 2 + (sy - py) ** 2; if (d < bd) { bd = d; bx = sx; by = sy } }
+          px += (bx - px) * BAND_PULL; py += (by - py) * BAND_PULL
+        }
+        return [px, py]
+      })
+    }
+    let plain = BAND_MAP && greg && BAND_CHECK && !CUR_OLD ? mappedPlain : null
+    const project = (pts) => pts.map(([x, y]) => {
+        for (let i = 0; i < 8; i++) {
+          const v = valS(dP, x, y)
+          if (v < -1 || v > BAND_PROJ_MAX * S) break
+          const gx = (valS(dP, x + 1, y) - valS(dP, x - 1, y)) / 2, gy = (valS(dP, x, y + 1) - valS(dP, x, y - 1)) / 2
+          const gl = Math.hypot(gx, gy) || 1
+          x -= (gx / gl) * (v + 1.5); y -= (gy / gl) * (v + 1.5)
+        }
+        return [x, y]
+      })
+    // Punkte, die neben der Tinte liegen, in die Druckform schieben (Gefälle des Abstandsfelds); sonst misst die Breite
+    // dort fast null, und es bleibt ein haarfeiner Geiststrich
+    if (path && path.length >= 2 && BAND_PROJ && !CUR_OLD) path = project(path)
+    if (path && plain) {
+      // Prüfung: liegt die an das eigene Skelett gezogene Linie deutlich schlechter in der Tinte als die nur getragene
+      // (falsche Zuordnung, z. B. Punkt von 宀 in Song), gilt die getragene
+      plain = BAND_PROJ ? project(plain) : plain
+      const ink = (pts) => { const q = resample(pts, KB); return q.reduce((n, [x, y]) => n + (valS(dP, x, y) < 0 ? 1 : 0), 0) / q.length }
+      const a = ink(path), b = ink(plain)
+      // Form: biegt die ans Skelett gezogene Linie deutlich anders ab als der geschriebene Strich (gerader Querstrich, der
+      // am Ende in einen kreuzenden Strich abknickt), gilt die getragene, wenn sie kaum weniger in der Tinte liegt
+      const turn = (pts) => { const q = resample(pts, KB); let s = 0; for (let k = 3; k + 3 < q.length; k += 3) { const ax = q[k][0] - q[k - 3][0], ay = q[k][1] - q[k - 3][1], bx = q[k + 3][0] - q[k][0], by = q[k + 3][1] - q[k][1]; s += Math.atan2(ax * by - ay * bx, ax * bx + ay * by) } return s }
+      const tw = turn(wp), dPath = Math.abs(turn(path) - tw), dPlain = Math.abs(turn(plain) - tw)
+      if (b > a + 0.15 || (BAND_SHAPE && b > a - 0.1 && dPlain + 0.35 < dPath)) path = plain
+    }
+    if (path && path.length >= 2) {
+      let q = tidy(path)
+      for (let i = 0; i < BAND_PS; i++) q = smoothPath(q, 3)
+      const shape = BAND_MAP ? dP : sdP
+      // Enden außerhalb der Druckform abschneiden: der Strich wird dann kürzer, statt an der Spitze dünn zu verlaufen
+      q = resample(q, 4 * KB)
+      let a = 0, z = q.length - 1
+      if (!CUR_OLD) while (a < z - 3 && valS(shape, q[a][0], q[a][1]) > 0.5) a++
+      if (!CUR_OLD) while (z > a + 3 && valS(shape, q[z][0], q[z][1]) > 0.5) z--
+      q = q.slice(a, z + 1)
+      pp = BAND_RIDGE && !CUR_OLD ? ridgeExtend(resample(q, KB), shape) : extend(resample(q, KB), shape)
+      pw = widths(pp, shape)
+      if (BAND_OWNW && !CUR_OLD && seeds && seeds.length) {
+        // Wo die Mittellinie im eigenen Teil liegt, die Breite dort ungekappt messen (Kreuzungen gehören zum Nachbarteil):
+        // so trägt das Band schon Serifen, Haken und Tropfen der Druckschrift und muss am Ende nichts nachholen
+        const lim = new Float32Array(S * S)
+        for (let i = 0; i < lim.length; i++) lim[i] = Math.max(dP[i], sdP[i] - BAND_OWN_M)
+        const raw = rawWidths(pp, lim)
+        const med3 = (col) => col.map((_, k) => { const a = col.slice(Math.max(0, k - 1), k + 2).sort((x, y) => x - y); return a[a.length >> 1] })
+        const l = med3(raw.map((w) => w[0])), r = med3(raw.map((w) => w[1]))
+        pw = pw.map((w, k) => valS(sdP, pp[k][0], pp[k][1]) < 0 ? [Math.max(l[k], 0.6), Math.max(r[k], 0.6)] : w)
+      }
+      // Untergrenze: eine knapp neben der Tinte gemessene Breite wäre fast null und zeigt sich unterwegs als Haarlinie
+      const fl = CUR_OLD ? 0 : BAND_FLOOR * S / 256
+      pw = pw.map(([a, b]) => [Math.max(a, fl), Math.max(b, fl)])
+    } else {
+      const m = wp[KB >> 1]
+      pp = wp.map(() => [m[0], m[1]]); pw = wp.map(() => [0, 0])
+    }
+    const capOf = (ws) => { const r = ws.map(([a, b]) => (a + b) / 2).sort((x, y) => x - y); return r[r.length >> 1] * BAND_RCAP }
+    return { band: true, seeds, wp, ww, pp, pw, dW: sdW, dP: sdP, wcap: capOf(ww), pcap: capOf(pw) }
+  }
+  // Pinselzug je Strich: Mittellinie + Radius, geschrieben (aus den Strichdaten) und gedruckt (Skelett des Teils)
+  function brush(s, sdW, sdP, med, asg, hasPrint) {
+    const tidy = (pts) => resample(smoothPath(smoothPath(resample(pts, K), 2), 2), K)
+    let wp = tidy(med)
+    const wr = wp.map(([x, y]) => Math.max(0.8, -valAt(sdW, x, y)))
+    let pp, pr
+    const path = hasPrint ? orderedCenterline(wp, asg.seeds[s], S) : null
+    if (path && path.length >= 2) {
+      pp = tidy(path)
+      pr = pp.map(([x, y]) => Math.max(0.8, -valAt(sdP, x, y)))
+    } else {
+      // kein eigenes Stück: zieht sich in seiner Mitte zusammen
+      const m = wp[K >> 1]
+      pp = wp.map(() => [m[0], m[1]])
+      pr = wp.map(() => 0)
+    }
+    let x0 = S, y0 = S, x1 = 0, y1 = 0, maxR = 0, maxD = 0
+    for (let k = 0; k < K; k++) {
+      for (const [x, y] of [wp[k], pp[k]]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y) }
+      maxR = Math.max(maxR, wr[k], pr[k])
+      maxD = Math.max(maxD, Math.hypot(pp[k][0] - wp[k][0], pp[k][1] - wp[k][1]))
+    }
+    // Tinte der genauen Formen gehört auch ins Rechteck
+    for (let i = 0; i < S * S; i++) if (sdW[i] < 0 || sdP[i] < 0) { const x = i % S, y = (i - x) / S; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y) }
+    const mg = Math.ceil(maxR + 4 + 0.2 * maxD)
+    const rect = [Math.max(0, Math.floor(x0 - mg)), Math.max(0, Math.floor(y0 - mg)), Math.min(S - 1, Math.ceil(x1 + mg)), Math.min(S - 1, Math.ceil(y1 + mg))]
+    // Korrektur: Unterschied zwischen genauer Form und Pinselzug am Anfang und am Ende
+    const sw0 = new Float32Array(S * S).fill(1e9), sw1 = new Float32Array(S * S).fill(1e9)
+    sweepField(wp, wr, rect, S, sw0)
+    sweepField(pp, pr, rect, S, sw1)
+    const rw = rect[2] - rect[0] + 1, rh = rect[3] - rect[1] + 1
+    const cW = new Float32Array(rw * rh), cP = new Float32Array(rw * rh)
+    const cl = (v) => Math.max(-8, Math.min(8, v))
+    for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+      const i = (y + rect[1]) * S + x + rect[0]
+      cW[y * rw + x] = cl(sdW[i] - sw0[i])
+      cP[y * rw + x] = hasPrint ? cl(sdP[i] - sw1[i]) : 0
+    }
+    // wie weit die Tinte des Strichs höchstens von seiner Mittellinie liegt (geschrieben und gedruckt)
+    const distTo = (P, x, y) => {
+      let bd = Infinity
+      for (let k = 0; k + 1 < P.length; k++) {
+        const ax = P[k][0], ay = P[k][1], vx = P[k + 1][0] - ax, vy = P[k + 1][1] - ay, l2 = vx * vx + vy * vy
+        let u = l2 > 0 ? ((x - ax) * vx + (y - ay) * vy) / l2 : 0
+        u = Math.max(0, Math.min(1, u))
+        bd = Math.min(bd, Math.hypot(x - ax - vx * u, y - ay - vy * u))
+      }
+      return bd
+    }
+    let reach = 0
+    for (let i = 0; i < S * S; i++) {
+      const x = i % S, y = (i - x) / S
+      if (sdW[i] < 0) reach = Math.max(reach, distTo(wp, x, y))
+      if (hasPrint && sdP[i] < 0) reach = Math.max(reach, distTo(pp, x, y))
+    }
+    return { wp, wr, pp, pr, rect, rw, cW, cP, dW: sdW, dP: sdP, reach: reach + 2 }
+  }
+  ctx.clearRect(0, 0, S, S)
+  ctx.fillStyle = '#000'
+  ctx.fillText(ch, ox, oy)
+  const print = alphaOf()
+  const data = strokes[ch]
+  const ink = strokeInk(data.strokes)
+  const from = { x0: ink.x0 * F, y0: ink.y0 * F, x1: ink.x1 * F, y1: ink.y1 * F }
+  const raw = Math.max(target.x1 - target.x0, target.y1 - target.y0) / Math.max(from.x1 - from.x0, from.y1 - from.y0)
+  const k = Math.min(MAX_K, Math.max(MIN_K, raw))
+  const tx = (target.x0 + target.x1) / 2 - k * ((from.x0 + from.x1) / 2)
+  const ty = (target.y0 + target.y1) / 2 - k * ((from.y0 + from.y1) / 2)
+  const u = (k * F) / 1024
+  const M = [u, 0, 0, -u, tx, ty + u * 900]
+  const paths = data.strokes.map((d) => new Path2D(d))
+  // ganzes geschriebenes Zeichen
+  ctx.clearRect(0, 0, S, S)
+  ctx.setTransform(...M)
+  for (const p of paths) ctx.fill(p)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  const written = alphaOf()
+  const dW = sdf(written, S, S)
+  const dP = sdf(print, S, S)
+  const greg = variant === 'band' || variant === 'netz' || variant === 'kontur' ? register(dW, dP, S, S, { levels: [8, 16, 32], sigma: 1.5 }) : null
+  const strokeMode = variant.endsWith('+') || variant === 'pinsel' || variant === 'wachsen' || variant === 'einheit' || variant === 'glatt' || variant === 'band' || variant === 'netz' || variant === 'kontur'
+  const reg = strokeMode ? null : register(dW, dP, S, S)
+  let parts = null
+  if (strokeMode) {
+    const alphas = paths.map((pt) => {
+      ctx.clearRect(0, 0, S, S)
+      ctx.setTransform(...M)
+      ctx.fill(pt)
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      return alphaOf()
+    })
+    const medPx = data.medians.map((md) => md.map(([x, y]) => [M[0] * x + M[4], M[3] * y + M[5]]))
+    const asg = assignMode === 'medians' ? assignByMedians(medPx, print, S, S, alphas) : null
+    const wts = asg ? asg.parts : assign(alphas, print, S, S)
+    parts = alphas.map((al, s) => {
+      const own = new Float32Array(S * S)
+      let x0 = S, y0 = S, x1 = -1, y1 = -1, cwx = 0, cwy = 0, cw = 0, cpx = 0, cpy = 0, cp = 0
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const i = y * S + x
+        if (print[i]) {
+          if (wts[s][i]) { own[i] = print[i]; cpx += x * print[i]; cpy += y * print[i]; cp += print[i] }
+        }
+        if (al[i]) { cwx += x * al[i]; cwy += y * al[i]; cw += al[i] }
+        if (own[i] || al[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+      }
+      if (cp > 0 && CLOSE > 0) {
+        // Lücken schließen, wo ein anderer Strich kreuzt (Schließen = erst weiten, dann schrumpfen; nur auf Tinte)
+        const r = CLOSE * S
+        const d0 = sdf(own, S, S)
+        const m1 = new Float32Array(S * S)
+        for (let i = 0; i < m1.length; i++) m1[i] = Math.min(1, Math.max(0, 0.5 - (d0[i] - r)))
+        const d1 = sdf(m1, S, S)
+        for (let i = 0; i < m1.length; i++) {
+          const a = Math.min(1, Math.max(0, 0.5 - (d1[i] + r)))
+          own[i] = Math.max(own[i], Math.min(a, print[i]))
+        }
+      }
+      const sdW = sdf(al, S, S)
+      const sdP = cp > 0 ? sdf(own, S, S) : new Float32Array(S * S).fill(S * 0.05)
+      const dxy = cp > 0 && cw > 0 ? Math.hypot(cwx / cw - cpx / cp, cwy / cw - cpy / cp) : 0
+      const mg = Math.ceil(6 + 0.15 * dxy)
+      const rect = [Math.max(0, x0 - mg), Math.max(0, y0 - mg), Math.min(S - 1, x1 + mg), Math.min(S - 1, y1 + mg)]
+      const size = Math.max(rect[2] - rect[0], rect[3] - rect[1]) + 1
+      const rx = (rect[0] + rect[2]) / 2 - size / 2, ry = (rect[1] + rect[3]) / 2 - size / 2
+      const ix = cp > 0 && cw > 0 ? cwx / cw - cpx / cp : 0
+      const iy = cp > 0 && cw > 0 ? cwy / cw - cpy / cp : 0
+      if (variant === 'pinsel') return brush(s, sdW, sdP, medPx[s], asg, cp > 0)
+      if (variant === 'band' || variant === 'netz' || variant === 'kontur') return bandOf(medPx[s], cp > 0 ? asg.seeds[s] : null, sdW, sdP)
+      if (variant === 'einheit') {
+        // Punktpaare entlang des Strichs: Druck-Mittellinie ↔ geschriebene Mittellinie, gleiche Bogenlänge
+        const tidy = (pts) => resample(smoothPath(smoothPath(resample(pts, K), 2), 2), K)
+        const wp = tidy(medPx[s])
+        const path = cp > 0 ? orderedCenterline(wp, asg.seeds[s], S) : null
+        let r
+        if (path && path.length >= 2) {
+          const pp = tidy(path)
+          r = tpsRegion(pp, wp, rx, ry, size, { lambda: TPS_LAMBDA })
+          if (TPS_REFINE) r = registerRegion(sdW, sdP, S, S, rx, ry, size, 0, 0, { init: r, levels: TPS_LEVELS, iters: TPS_ITERS })
+        } else r = registerRegion(sdW, sdP, S, S, rx, ry, size, ix, iy)
+        const { A, B } = growFields(sdW, sdP, r, rect, S, S)
+        return { dW: sdW, dP: sdP, reg: r, rect, A, B }
+      }
+      // glatt: grobes, stark geglättetes Verschiebungsfeld; es bewegt den Strich als Ganzes, die Feinform übernimmt das Mischen
+      const coarse = variant === 'glatt' ? registerRegion(sdW, sdP, S, S, rx, ry, size, ix, iy, { levels: [8, 16], sigma: 2 }) : null
+      const r = variant === 'glatt' ? (FINE ? registerRegion(sdW, sdP, S, S, rx, ry, size, 0, 0, { init: coarse, ...FINE }) : coarse)
+        : variant === 'wachsen' ? registerRegion(sdW, sdP, S, S, rx, ry, size, ix, iy, REG) : registerRegion(sdW, sdP, S, S, rx, ry, size, ix, iy)
+      if (variant === 'wachsen' || variant === 'glatt') {
+        const { A, B } = growFields(sdW, sdP, r, rect, S, S)
+        return { dW: sdW, dP: sdP, reg: r, rect, A, B }
+      }
+      return { dW: sdW, dP: sdP, reg: r, rect }
+    })
+  }
+  const prepMs = performance.now() - t0
+  // Welle: je Pixel der nächste Strich -> Verzögerung, geglättet
+  let delay = null
+  if (variant === 'welle') {
+    const N = paths.length
+    const best = new Float32Array(S * S).fill(1e9)
+    delay = new Float32Array(S * S)
+    paths.forEach((p, s) => {
+      ctx.clearRect(0, 0, S, S)
+      ctx.setTransform(...M)
+      ctx.fill(p)
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      const d = sdf(alphaOf(), S, S)
+      for (let i = 0; i < d.length; i++) if (d[i] < best[i]) { best[i] = d[i]; delay[i] = N > 1 ? s / (N - 1) : 0 }
+    })
+    boxBlur(delay, S, Math.round(S * 0.03))
+    boxBlur(delay, S, Math.round(S * 0.03))
+  }
+  // Schreib-Daten: je Strich Mittellinie und Dauer
+  const speed = pace(paths.length)
+  let at = 0
+  const timing = data.medians.map((md) => {
+    const len = polyLen(md)
+    const dur = (len + 600) / (3 * speed)
+    const r = { start: at, dur, len, md }
+    at += dur + 30
+    return r
+  })
+  ctx.clearRect(0, 0, S, S)
+  return { ch, cv, ctx, S, F, ox, oy, font, variant, dW, dP, reg, greg, parts, delay, M, paths, timing, writeMs: at, field: new Float32Array(S * S), img: ctx.createImageData(S, S), prepMs }
+}
+
+function boxBlur(f, S, r) {
+  const t = new Float32Array(f.length)
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let s = 0, n = 0
+    for (let d = -r; d <= r; d++) { const xx = x + d; if (xx >= 0 && xx < S) { s += f[y * S + xx]; n++ } }
+    t[y * S + x] = s / n
+  }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let s = 0, n = 0
+    for (let d = -r; d <= r; d++) { const yy = y + d; if (yy >= 0 && yy < S) { s += t[yy * S + x]; n++ } }
+    f[y * S + x] = s / n
+  }
+}
+
+function drawPrint(c, alpha = 1) {
+  c.ctx.globalAlpha = alpha
+  c.ctx.fillStyle = '#1f1b16'
+  c.ctx.font = `${c.F}px ${c.font}`
+  c.ctx.fillText(c.ch, c.ox, c.oy)
+  c.ctx.globalAlpha = 1
+}
+
+function drawField(c, soft = 1, alpha = 1, grow = 0) {
+  paint(c.field, c.img, INK, soft, alpha, grow)
+  const tmp = (c.tmp ??= Object.assign(document.createElement('canvas'), { width: c.S, height: c.S }))
+  tmp.getContext('2d').putImageData(c.img, 0, 0)
+  c.ctx.drawImage(tmp, 0, 0)
+}
+
+/** Umriss und Striche bis zur Zeit w (ms seit Beginn des Schreibens) wie Hanzi Writer */
+function drawWriting(c, w) {
+  const { ctx } = c
+  ctx.setTransform(...c.M)
+  ctx.fillStyle = '#d8cdbb'
+  for (const p of c.paths) ctx.fill(p)
+  ctx.fillStyle = '#1f1b16'
+  ctx.strokeStyle = '#1f1b16'
+  c.timing.forEach((t, s) => {
+    const q = clamp01((w - t.start) / t.dur)
+    if (q <= 0) return
+    if (q >= 1) return ctx.fill(c.paths[s])
+    ctx.save()
+    ctx.clip(c.paths[s])
+    ctx.lineWidth = 200
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.setLineDash([t.len * q, t.len + 1000])
+    ctx.beginPath()
+    t.md.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+    ctx.stroke()
+    ctx.restore()
+  })
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+}
+
+/** u: ms seit Beginn des Übergangs; w: ms seit Beginn des Schreibens (null: schon geschrieben) */
+let CUR_OLD = false
+let BAND_WARP_END = true
+let BAND_RIDGE = true
+window.setRidge = (v) => (BAND_RIDGE = v)
+let BAND_SHAPE = true, BAND_PROJ = true, BAND_DISC = false, BAND_PROJ_MAX = 0.05, BAND_RCAP = 1.4, BAND_FLOOR = 2, BAND_POLY = true, BAND_CHECK = true, BAND_OWNW = true, BAND_OWN_M = 3, BAND_SHE = true
+window.setDisc = (o) => { if (o.shape != null) BAND_SHAPE = o.shape; if (o.ownw != null) BAND_OWNW = o.ownw; if (o.ownm != null) BAND_OWN_M = o.ownm; if (o.she != null) BAND_SHE = o.she; if (o.check != null) BAND_CHECK = o.check; if (o.floor != null) BAND_FLOOR = o.floor; if (o.poly != null) BAND_POLY = o.poly; if (o.pmax != null) BAND_PROJ_MAX = o.pmax; if (o.rcap != null) BAND_RCAP = o.rcap; if (o.proj != null) BAND_PROJ = o.proj; if (o.disc != null) BAND_DISC = o.disc }
+window.setWarpEnd = (v) => (BAND_WARP_END = v)
+let BAND_W = 1, BAND_EDGE = 0.18, BAND_END = 0.78, BAND_START = 0.08, BAND_CAP = 1.5, BAND_WS = 1, BAND_PS = 2, BAND_MAP = true, BAND_SNAP = 0.08, BAND_PULL = 1
+window.setBand = (o) => { if (o.end != null) BAND_END = o.end; if (o.start != null) BAND_START = o.start; if (o.map != null) BAND_MAP = o.map; if (o.snap != null) BAND_SNAP = o.snap; if (o.pull != null) BAND_PULL = o.pull; if (o.cap != null) BAND_CAP = o.cap; if (o.ws != null) BAND_WS = o.ws; if (o.ps != null) BAND_PS = o.ps; if (o.w != null) BAND_W = o.w; if (o.edge != null) BAND_EDGE = o.edge }
+/** Abstandsfeld aller Bänder zur Lage g (0 geschrieben … 1 gedruckt) und Breite e */
+function bandField(c, g, e) {
+  const S = c.S
+  const cv = (c.bandCv ??= Object.assign(document.createElement('canvas'), { width: S, height: S }))
+  const x = cv.getContext('2d', { willReadFrequently: true })
+  x.clearRect(0, 0, S, S)
+  x.fillStyle = '#000'
+  for (const b of c.parts) {
+    const K = b.wp.length
+    const C = b.wp.map((q, k) => [q[0] + (b.pp[k][0] - q[0]) * g, q[1] + (b.pp[k][1] - q[1]) * g])
+    const L = [], R = []
+    for (let k = 0; k < K; k++) {
+      const a = C[Math.max(0, k - 1)], d = C[Math.min(K - 1, k + 1)]
+      let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+      const sh = c.old ? 0 : BAND_SHE ? 0.4 * (1 - e) : 0.4, wl = Math.max(0.2, b.ww[k][0] + (b.pw[k][0] - b.ww[k][0]) * e - sh), wr = Math.max(0.2, b.ww[k][1] + (b.pw[k][1] - b.ww[k][1]) * e - sh)
+      L.push([C[k][0] - ty * wl, C[k][1] + tx * wl]); R.push([C[k][0] + ty * wr, C[k][1] - tx * wr])
+    }
+    // Viereck für Viereck: ein ganzes Vieleck verliert an engen Biegungen Flächen (Umlaufzahl 0), Vierecke nicht;
+    // der dünne Rand je Viereck schließt die Kantenglättung an den Nahtstellen
+    if (!c.old && BAND_DISC) {
+      // Band als dichte Folge von Scheiben (Mitte um die halbe Breitendifferenz verschoben): keine Nähte zwischen
+      // Vierecken, keine Sägezähne an Biegungen; an den Enden schrumpft der Radius, damit nichts über die Spitze ragt
+      const arc = [0]
+      for (let k = 1; k < K; k++) arc.push(arc[k - 1] + Math.hypot(C[k][0] - C[k - 1][0], C[k][1] - C[k - 1][1]))
+      const tot = arc[K - 1], rcap = Math.max(0.6, b.wcap + (b.pcap - b.wcap) * e)
+      x.beginPath()
+      for (let k = 0; k + 1 < K; k++) {
+        const seg = arc[k + 1] - arc[k], n = Math.max(1, Math.ceil(seg / 0.6))
+        for (let j = 0; j < n; j++) {
+          const t = j / n
+          const lx = L[k][0] + (L[k + 1][0] - L[k][0]) * t, ly = L[k][1] + (L[k + 1][1] - L[k][1]) * t
+          const rx = R[k][0] + (R[k + 1][0] - R[k][0]) * t, ry = R[k][1] + (R[k + 1][1] - R[k][1]) * t
+          const cx = (lx + rx) / 2, cy = (ly + ry) / 2, s = arc[k] + seg * t
+          const r = Math.min(Math.hypot(lx - rx, ly - ry) / 2, rcap, Math.max(0.5, Math.min(s, tot - s) + 0.5))
+          x.moveTo(cx + r, cy); x.arc(cx, cy, r, 0, Math.PI * 2)
+        }
+      }
+      { const k = K - 1, cx = (L[k][0] + R[k][0]) / 2, cy = (L[k][1] + R[k][1]) / 2; x.moveTo(cx + 0.5, cy); x.arc(cx, cy, 0.5, 0, Math.PI * 2) }
+      x.fill('nonzero')
+      continue
+    }
+    if (c.old) {
+      x.beginPath(); x.moveTo(L[0][0], L[0][1]); for (const q of L) x.lineTo(q[0], q[1]); for (let k = K - 1; k >= 0; k--) x.lineTo(R[k][0], R[k][1]); x.closePath(); x.fill('nonzero')
+      continue
+    }
+    if (BAND_POLY) {
+      // ganzes Vieleck zuerst (deckt die Nähte zwischen den Vierecken), Vierecke danach (decken Löcher an engen Biegungen)
+      x.beginPath(); x.moveTo(L[0][0], L[0][1]); for (const q of L) x.lineTo(q[0], q[1]); for (let k = K - 1; k >= 0; k--) x.lineTo(R[k][0], R[k][1]); x.closePath(); x.fill('nonzero')
+      x.beginPath()
+      for (let k = 0; k + 1 < K; k++) { x.moveTo(L[k][0], L[k][1]); x.lineTo(L[k + 1][0], L[k + 1][1]); x.lineTo(R[k + 1][0], R[k + 1][1]); x.lineTo(R[k][0], R[k][1]); x.closePath() }
+      x.fill('nonzero')
+      continue
+    }
+    x.strokeStyle = '#000'
+    x.lineWidth = 0.8
+    x.lineJoin = 'round'
+    for (let k = 0; k + 1 < K; k++) {
+      x.beginPath()
+      x.moveTo(L[k][0], L[k][1]); x.lineTo(L[k + 1][0], L[k + 1][1]); x.lineTo(R[k + 1][0], R[k + 1][1]); x.lineTo(R[k][0], R[k][1])
+      x.closePath()
+      x.fill(); x.stroke()
+    }
+  }
+  const d = x.getImageData(0, 0, S, S).data
+  const a = (c.bandA ??= new Float32Array(S * S))
+  for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255
+  return sdf(a, S, S)
+}
+// Variante „netz“: Jeder Strich trägt ein Netz aus Dreiecken entlang seines Bandes (Rand außen, Bandkante, Mitte).
+// Geschriebener Strich und sein Stück der Druckform werden als Bild in dieses Netz gespannt und gleiten mit ihm;
+// beide liegen so in denselben Strichkoordinaten und lassen sich ohne Doppelkanten mischen. Serifen, Ecken und
+// Haken der Druckschrift wachsen damit während der Bewegung mit, statt am Ende nachzukommen.
+let MESH_STEP = 2, MESH_MA = 0.6, MESH_MB = 3, MESH_PAD = 0.5, MESH_SHARE = 1.5, MESH_NEED = true, MESH_DELTA = 3, MESH_SMOOTH = 0, MESH_CLOSE = 1, MESH_OWN = 6, MESH_TAN = 3, MESH_LAND = 0.25, MESH_WL = 0, MESH_BEND = 0.9, MESH_UNION = 0, MESH_CENTER = 7, MESH_NT = 1, MESH_BLUR = 1, KONTUR_N = 96, KONTUR_R = 10, KONTUR_SHARE = 0.5, KONTUR_LIM = 8, KONTUR_REG = 1, KONTUR_GROW = 2.5, KONTUR_LINES = 1, KONTUR_TIE = 1.5, KONTUR_LV = [16, 32, 64], KONTUR_SG = 1.2, KONTUR_SMOOTH = 1, KONTUR_CLOSE = 1.5, KONTUR_ORPHAN = 1, KONTUR_SHAPE = 1
+window.setMesh = (o) => { if (o.kshape != null) KONTUR_SHAPE = o.kshape; if (o.korphan != null) KONTUR_ORPHAN = o.korphan; if (o.kclose != null) KONTUR_CLOSE = o.kclose; if (o.ksmooth != null) KONTUR_SMOOTH = o.ksmooth; if (o.klv) KONTUR_LV = o.klv; if (o.ksg) KONTUR_SG = o.ksg; if (o.klines != null) KONTUR_LINES = o.klines; if (o.kgrow != null) KONTUR_GROW = o.kgrow; if (o.ktie != null) KONTUR_TIE = o.ktie; if (o.blur != null) MESH_BLUR = o.blur; if (o.center != null) MESH_CENTER = o.center; if (o.union != null) MESH_UNION = o.union; if (o.bend != null) MESH_BEND = o.bend; if (o.wl != null) MESH_WL = o.wl; if (o.land != null) MESH_LAND = o.land; if (o.tan != null) MESH_TAN = o.tan; if (o.own != null) MESH_OWN = o.own; if (o.close != null) MESH_CLOSE = o.close; if (o.smooth != null) MESH_SMOOTH = o.smooth; if (o.delta != null) MESH_DELTA = o.delta; if (o.need != null) MESH_NEED = o.need; if (o.share != null) MESH_SHARE = o.share; if (o.step != null) MESH_STEP = o.step; if (o.ma != null) MESH_MA = o.ma; if (o.mb != null) MESH_MB = o.mb; if (o.pad != null) MESH_PAD = o.pad }
+function bandRows(C, WL, WR, ML, MR, E0, E1) {
+  // je Zeile: außen links, Kante links, Kante rechts, außen rechts; vorn und hinten je eine Zeile über das Ende hinaus
+  const K = C.length, rows = []
+  const nrm = (k) => {
+    const a = C[Math.max(0, k - MESH_TAN)], d = C[Math.min(K - 1, k + MESH_TAN)]
+    let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1
+    return [tx / l, ty / l]
+  }
+  // Krümmung je Punkt: an der Innenseite einer Biegung darf das Netz nicht weiter reichen als der Biegeradius, sonst
+  // falten sich die Dreiecke dort um, und der Strich zeigt unterwegs einen Schnitt quer durch
+  const bend = (k) => {
+    if (!MESH_BEND) return [Infinity, 0]
+    const a = Math.max(0, k - 2 * MESH_TAN), d = Math.min(K - 1, k + 2 * MESH_TAN)
+    const t1 = nrm(a), t2 = nrm(d)
+    let len = 0
+    for (let j = a + 1; j <= d; j++) len += Math.hypot(C[j][0] - C[j - 1][0], C[j][1] - C[j - 1][1])
+    const cr = t1[0] * t2[1] - t1[1] * t2[0], dt = t1[0] * t2[0] + t1[1] * t2[1]
+    const ang = Math.atan2(cr, dt)
+    return Math.abs(ang) < 1e-3 || len < 1e-3 ? [Infinity, 0] : [len / Math.abs(ang), Math.sign(ang)]
+  }
+  const row = (q, t, k, ext) => {
+    const [tx, ty] = t, nx = -ty, ny = tx
+    const cx = q[0] + tx * ext, cy = q[1] + ty * ext
+    let lo = WL[k] + ML[k], lc = WL[k], rc = WR[k], ro = WR[k] + MR[k]
+    if (!ext) {
+      const [rad, side] = bend(k), lim = MESH_BEND * rad
+      // side > 0: Linksdrehung, innen liegt die linke Seite (+n)
+      if (side > 0 && lo > lim) { lo = Math.max(1, lim); lc = Math.min(lc, lo - 0.5) }
+      if (side < 0 && ro > lim) { ro = Math.max(1, lim); rc = Math.min(rc, ro - 0.5) }
+    }
+    return [[cx + nx * lo, cy + ny * lo], [cx + nx * lc, cy + ny * lc], [cx - nx * rc, cy - ny * rc], [cx - nx * ro, cy - ny * ro]]
+  }
+  const idx = []
+  for (let k = 0; k < K - 1; k += MESH_STEP) idx.push(k)
+  idx.push(K - 1)
+  const t0 = nrm(0), t1 = nrm(K - 1)
+  rows.push(row(C[0], t0, 0, -(E0 ?? Math.max(WL[0], WR[0]) + ML[0])))
+  for (const k of idx) rows.push(row(C[k], nrm(k), k, 0))
+  rows.push(row(C[K - 1], t1, K - 1, E1 ?? Math.max(WL[K - 1], WR[K - 1]) + ML[K - 1]))
+  return rows
+}
+function geomAt(b, g, e, S) {
+  const K = b.wp.length, sc = S / 256
+  const C = b.wp.map((q, k) => [q[0] + (b.pp[k][0] - q[0]) * g, q[1] + (b.pp[k][1] - q[1]) * g])
+  const WL = [], WR = [], ML = [], MR = []
+  for (let k = 0; k < K; k++) {
+    const wl = b.ww[k][0] + (b.pw[k][0] - b.ww[k][0]) * e, wr = b.ww[k][1] + (b.pw[k][1] - b.ww[k][1]) * e
+    WL.push(wl); WR.push(wr)
+    const m = MESH_MA * (wl + wr) / 2 + MESH_MB * sc
+    if (b.need) {
+      // Rand je Zeile so weit, wie die Tinte dieses Strichs es braucht (geschrieben → gedruckt gemischt)
+      ML.push(Math.max(m, b.need.L0[k] + (b.need.L1[k] - b.need.L0[k]) * e))
+      MR.push(Math.max(m, b.need.R0[k] + (b.need.R1[k] - b.need.R0[k]) * e))
+    } else { ML.push(m); MR.push(m) }
+  }
+  if (b.need) {
+    const n = b.need, e0 = Math.max(WL[0], WR[0]) + ML[0], e1 = Math.max(WL[K - 1], WR[K - 1]) + ML[K - 1]
+    return bandRows(C, WL, WR, ML, MR, Math.max(e0, n.A0 + (n.A1 - n.A0) * e), Math.max(e1, n.Z0 + (n.Z1 - n.Z0) * e))
+  }
+  return bandRows(C, WL, WR, ML, MR)
+}
+// Umrisse einer Deckung (Marching Squares bei 0,5): geschlossene Linienzüge in Pixelkoordinaten
+function contours(a, S, thr = 0.5) {
+  const W = S + 2, at = (x, y) => (x < 1 || y < 1 || x > S || y > S ? 0 : a[(y - 1) * S + (x - 1)])
+  const pos = new Map(), adj = new Map()
+  const key = (kind, x, y) => (y * W + x) * 2 + kind
+  const pt = (kind, x, y) => {
+    const k = key(kind, x, y)
+    if (!pos.has(k)) {
+      const a0 = at(x, y), a1 = kind ? at(x, y + 1) : at(x + 1, y), t = Math.min(1, Math.max(0, (thr - a0) / (a1 - a0 || 1e-9)))
+      pos.set(k, kind ? [x - 0.5, y + t - 0.5] : [x + t - 0.5, y - 0.5])
+    }
+    return k
+  }
+  const link = (u, v) => { (adj.get(u) ?? adj.set(u, []).get(u)).push(v); (adj.get(v) ?? adj.set(v, []).get(v)).push(u) }
+  for (let y = 0; y < W - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const tl = at(x, y) >= thr, tr = at(x + 1, y) >= thr, br = at(x + 1, y + 1) >= thr, bl = at(x, y + 1) >= thr
+    const cs = (tl ? 8 : 0) | (tr ? 4 : 0) | (br ? 2 : 0) | (bl ? 1 : 0)
+    if (cs === 0 || cs === 15) continue
+    const T = () => pt(0, x, y), B = () => pt(0, x, y + 1), L = () => pt(1, x, y), R = () => pt(1, x + 1, y)
+    const mid = (at(x, y) + at(x + 1, y) + at(x + 1, y + 1) + at(x, y + 1)) / 4 >= thr
+    switch (cs) {
+      case 1: case 14: link(L(), B()); break
+      case 2: case 13: link(B(), R()); break
+      case 3: case 12: link(L(), R()); break
+      case 4: case 11: link(T(), R()); break
+      case 6: case 9: link(T(), B()); break
+      case 7: case 8: link(L(), T()); break
+      case 5: if (mid) { link(L(), T()); link(B(), R()) } else { link(T(), R()); link(L(), B()) } break
+      case 10: if (mid) { link(T(), R()); link(L(), B()) } else { link(L(), T()); link(B(), R()) } break
+    }
+  }
+  const seen = new Set(), loops = []
+  for (const s of adj.keys()) {
+    if (seen.has(s)) continue
+    const loop = []; let prev = -1, cur = s
+    while (cur !== undefined && !seen.has(cur)) { seen.add(cur); loop.push(pos.get(cur)); const n = adj.get(cur); const nx = n[0] !== prev ? n[0] : n[1]; prev = cur; cur = nx }
+    if (loop.length > 2) loops.push(loop)
+  }
+  return loops
+}
+const polyArea = (q) => { let s = 0; for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; s += a[0] * b[1] - b[0] * a[1] } return s / 2 }
+// Linienzug nach Bogenlänge auf n Punkte bringen
+function resampleOpen(q, n) {
+  const d = [0]; for (let i = 1; i < q.length; i++) d.push(d[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]))
+  const L = d[d.length - 1] || 1, out = []
+  let j = 0
+  for (let k = 0; k < n; k++) {
+    const s = (L * k) / (n - 1)
+    while (j < q.length - 2 && d[j + 1] < s) j++
+    const t = d[j + 1] > d[j] ? (s - d[j]) / (d[j + 1] - d[j]) : 0
+    out.push([q[j][0] + (q[j + 1][0] - q[j][0]) * t, q[j][1] + (q[j + 1][1] - q[j][1]) * t])
+  }
+  return out
+}
+// Umriss eines Strichs als zwei Seiten (Anfang → Ende, Ende → Anfang) mit je n Punkten. Anfang und Ende: der Umrisspunkt,
+// der an dem Ende der Mittellinie am weitesten hinausragt
+function strokeSides(alpha, S, C, n) {
+  const loops = contours(alpha, S)
+  if (!loops.length) return null
+  let q = loops.reduce((a, b) => (Math.abs(polyArea(b)) > Math.abs(polyArea(a)) ? b : a))
+  if (polyArea(q) < 0) q = q.slice().reverse()
+  const K = C.length
+  const anchor = (k0, k1) => {
+    const e = C[k0], d = C[k1]; let tx = e[0] - d[0], ty = e[1] - d[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+    // nur Umrisspunkte nahe dem Ende zählen (sonst gewinnt bei einem Haken, der zurückläuft, der Anfang des Strichs)
+    let bi = 0, bv = -Infinity, ni = 0, nd = Infinity
+    q.forEach((p, i) => { const dx = p[0] - e[0], dy = p[1] - e[1], dd = Math.hypot(dx, dy); if (dd < nd) { nd = dd; ni = i } })
+    const R = nd + KONTUR_R * S / 256
+    q.forEach((p, i) => { const dx = p[0] - e[0], dy = p[1] - e[1]; if (Math.hypot(dx, dy) > R) return; const al = dx * tx + dy * ty, la = Math.abs(-dx * ty + dy * tx); const v = al - 0.7 * la; if (v > bv) { bv = v; bi = i } })
+    return bv > -Infinity ? bi : ni
+  }
+  const a0 = anchor(0, Math.min(K - 1, 4)), a1 = anchor(K - 1, Math.max(0, K - 5))
+  const chain = (i, j) => { const o = []; for (let k = i; ; k = (k + 1) % q.length) { o.push(q[k]); if (k === j) break } return o }
+  const A = chain(a0, a1), B = chain(a1, a0)
+  if (A.length < 2 || B.length < 2) return null
+  return { A: resampleOpen(A, n), B: resampleOpen(B, n), loops: loops.filter((l) => Math.abs(polyArea(l)) > 4).length }
+}
+function konturPrep(c) { return withKprev(c, () => konturPrep0(c)) }
+function withKprev(c, fn) {
+  // kprev 1: Stand der Filme 28/29 (Form federt mit, abgetrennte Krümel bleiben liegen)
+  if (!c.kprev) return fn()
+  const s = [KONTUR_SHAPE, KONTUR_ORPHAN]; KONTUR_SHAPE = 0; KONTUR_ORPHAN = 0
+  try { return fn() } finally { [KONTUR_SHAPE, KONTUR_ORPHAN] = s }
+}
+function konturPrep0(c) {
+  const S = c.S, N = KONTUR_N
+  let pieceOf, lineOf
+  if (KONTUR_REG) {
+    // Druckform je Strich über die feine Registrierung des ganzen Zeichens; Kreuzungen bekommen alle Striche, die dort liegen
+    const { lab, val, reg } = regLabel(c, KONTUR_LV, KONTUR_SG)
+    const cl = (v) => Math.min(1, Math.max(0, v)), cell = S / reg.g
+    const V = (x, y) => [sampleField(reg.vx, reg.g, reg.g, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5), sampleField(reg.vy, reg.g, reg.g, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5)]
+    // ein Stück etwas in die Nachbartinte hinein (KONTUR_GROW px): Nachbarstücke überlappen an ihrer Naht, damit sich dort
+    // unterwegs keine helle Fuge öffnet
+    lineOf = (b) => b.wp.map(([x, y]) => { let px = x, py = y; for (let i = 0; i < 12; i++) { const [vx, vy] = V(px, py); px = x - vx; py = y - vy } return [px, py] })
+    if (KONTUR_LINES) {
+      // Tinte nach der nächsten getragenen Mittellinie zuordnen: die Linien laufen durch Kreuzungen hindurch weiter, so
+      // bleibt ein Strich hinter einer Kreuzung bei sich (戈 in 我), auch wo die Registrierung Pixel vertauscht
+      const n = c.parts.length, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = cv.getContext('2d', { willReadFrequently: true })
+      const hw = []
+      const dist = c.parts.map((b) => {
+        const L = lineOf(b)
+        const dd = L.map(([u, v]) => Math.max(0, -c.dP[Math.max(0, Math.min(S - 1, Math.round(v))) * S + Math.max(0, Math.min(S - 1, Math.round(u)))])).sort((a, b) => a - b)
+        hw.push(dd[dd.length >> 1]); x.clearRect(0, 0, S, S); x.strokeStyle = '#000'; x.lineWidth = 1.5; x.lineCap = 'round'; x.lineJoin = 'round'
+        x.beginPath(); x.moveTo(L[0][0], L[0][1]); for (const q of L) x.lineTo(q[0], q[1]); x.stroke()
+        const d = x.getImageData(0, 0, S, S).data, a = new Float32Array(S * S); for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255
+        return sdf(a, S, S)
+      })
+      for (let i = 0; i < S * S; i++) {
+        if (c.dP[i] >= 0.5) continue
+        let bs = 0, bv = Infinity
+        for (let s = 0; s < n; s++) if (dist[s][i] < bv) { bv = dist[s][i]; bs = s }
+        if (lab[i] !== bs) lab[i] = bs
+        // Kreuzung: liegt das Pixel auch im Kern eines anderen Strichs (näher an dessen Linie als dessen halbe Breite), gehört
+        // es beiden
+        for (let s = 0; s < n; s++) val[s][i] = s === bs ? -1 : dist[s][i] < hw[s] + 0.5 ? -1 : 1
+      }
+      // kein Strich geht leer aus (心 in Song: die getragene Haken-Linie reicht bis an den rechten Punkt)
+      const area = new Float32Array(n), own = new Float32Array(n)
+      for (let i = 0; i < S * S; i++) { if (lab[i] >= 0) area[lab[i]]++; for (let s = 0; s < n; s++) if (c.parts[s].dP[i] < 0) own[s]++ }
+      for (let s = 0; s < n; s++) if (own[s] > 0 && area[s] < Math.max(20 * (S / 256) ** 2, 0.15 * own[s])) {
+        for (let i = 0; i < S * S; i++) if (c.parts[s].dP[i] < 0) { lab[i] = s; for (let t = 0; t < n; t++) val[t][i] = t === s ? -1 : 1 }
+        // die getragene Linie liegt dann neben der Tinte: Enden aus dem Band des eigenen Teils nehmen
+        ;(c.kOwnLine ??= new Set()).add(s)
+      }
+    }
+    pieceOf = (s) => {
+      const m = new Float32Array(S * S); for (let i = 0; i < S * S; i++) if (lab[i] === s || (lab[i] >= 0 && val[s][i] < KONTUR_SHARE)) m[i] = 1
+      const d = sdf(m, S, S), g = KONTUR_GROW * S / 256, a = new Float32Array(S * S)
+      for (let i = 0; i < S * S; i++) if (d[i] < g) a[i] = cl(0.5 - c.dP[i])
+      return a
+    }
+    c.kW = c.parts.map((b) => { const a = new Float32Array(S * S); for (let i = 0; i < S * S; i++) a[i] = cl(0.5 - b.dW[i]); return a })
+  } else {
+    meshPrep(c)
+    pieceOf = (s) => c.mesh[s].Pk
+    lineOf = (b) => b.pp
+    c.kW = c.mesh.map((M) => M.W)
+  }
+  c.kP = c.parts.map((b, s) => pieceOf(s))
+  if (KONTUR_ORPHAN) adoptOrphans(c.kP, S)
+  c.kLines = c.parts.map((b) => lineOf(b))
+  c.kontur = c.parts.map((b, s) => {
+    const w = strokeSides(c.kW[s], S, b.wp, N), q = strokeSides(c.kP[s], S, c.kOwnLine?.has(s) ? b.pp : lineOf(b), N)
+    if (!w) return null
+    if (!q) { const m = b.pp[b.pp.length >> 1]; return { w, p: { A: w.A.map(() => m), B: w.B.map(() => m) } } }
+    return { w, p: q }
+  })
+  c.kcv ??= Object.assign(document.createElement('canvas'), { width: S, height: S })
+  c.kctx ??= c.kcv.getContext('2d', { willReadFrequently: true })
+}
+// Nur die größte Schleife eines Stücks wird zum Umriss. Abgetrennte Krümel (爱: linkes Ende des obersten Strichs hing am
+// Punkt darunter) fehlten deshalb unterwegs und tauchten erst in der Landung als Spitze auf. Sie gehen an das Nachbarstück,
+// an dem sie am längsten anliegen.
+function adoptOrphans(P, S) {
+  const n = P.length, comp = new Int32Array(S * S), st = []
+  for (let s = 0; s < n; s++) {
+    comp.fill(0); const sizes = [0]
+    for (let i0 = 0; i0 < S * S; i0++) {
+      if (P[s][i0] <= 0.5 || comp[i0]) continue
+      const id = sizes.length; let sz = 0; comp[i0] = id; st.push(i0)
+      while (st.length) { const i = st.pop(); sz++; const x = i % S, y = (i / S) | 0
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const X = x + dx, Y = y + dy
+          if (X < 0 || Y < 0 || X >= S || Y >= S) continue; const j = Y * S + X; if (P[s][j] > 0.5 && !comp[j]) { comp[j] = id; st.push(j) } } }
+      sizes.push(sz)
+    }
+    if (sizes.length <= 2) continue
+    let big = 1; for (let k = 2; k < sizes.length; k++) if (sizes[k] > sizes[big]) big = k
+    for (let k = 1; k < sizes.length; k++) {
+      if (k === big) continue
+      const touch = new Float32Array(n)
+      for (let i = 0; i < S * S; i++) { if (comp[i] !== k) continue; const x = i % S, y = (i / S) | 0
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S || Y >= S) continue
+          const j = Y * S + X; for (let t = 0; t < n; t++) if (t !== s && P[t][j] > 0.5) touch[t]++ } }
+      let bt = -1; for (let t = 0; t < n; t++) if (touch[t] > 0 && (bt < 0 || touch[t] > touch[bt])) bt = t
+      if (bt < 0) continue
+      for (let i = 0; i < S * S; i++) if (comp[i] === k) { P[bt][i] = Math.max(P[bt][i], P[s][i]); P[s][i] = 0 }
+      // weiche Randpixel des Krümels mitnehmen
+      for (let i = 0; i < S * S; i++) if (P[s][i] > 0 && P[s][i] <= 0.5) { const x = i % S, y = (i / S) | 0; let near = false
+        for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < S && Y < S && comp[Y * S + X] === k) { near = true; break } }
+        if (near) { P[bt][i] = Math.max(P[bt][i], P[s][i]) } }
+    }
+  }
+}
+function centroidOf(side) { let x = 0, y = 0, n = 0; for (const q of side.A.concat(side.B)) { x += q[0]; y += q[1]; n++ } return [x / n, y / n] }
+// läuft wie BOUNCY bis kurz vor 1 und gleitet dann ohne Überschwingen genau zum Scheitel der Feder auf 1 (Steigung 0)
+let SHAPE_PEAK = 0
+function shapeEase(p) {
+  if (!SHAPE_PEAK) { for (let q = 0; q <= 1; q += 0.001) SHAPE_PEAK = Math.max(SHAPE_PEAK, BOUNCY.ease(q)); SHAPE_PEAK = Math.max(SHAPE_PEAK, 1.0001) }
+  let m = 0; for (let q = 0; q <= p; q += 0.005) m = Math.max(m, BOUNCY.ease(q)); m = Math.max(m, BOUNCY.ease(p))
+  const a = 2 - SHAPE_PEAK
+  if (m <= a) return m
+  const d = Math.min(m, SHAPE_PEAK) - a
+  return a + d - (d * d) / (2 * (SHAPE_PEAK - a))
+}
+function konturField(c, p) { return withKprev(c, () => konturField0(c, p)) }
+function konturField0(c, p) {
+  if (!c.kontur) konturPrep(c)
+  const S = c.S, g = BOUNCY.ease(p), x = c.kctx
+  x.clearRect(0, 0, S, S); x.fillStyle = '#000'; x.beginPath()
+  for (const k of c.kontur) {
+    if (!k) continue
+    // Form und Lage getrennt: Die Lage des Strichs (Schwerpunkt) federt mit BOUNCY, die Form (Dicke, Spitzen, Ecken) läuft
+    // ohne Überschwingen mit und ist fertig, wenn die Feder am weitesten ausschlägt. Sonst schießen Spitzen über und ziehen
+    // sich am Ende sichtbar zurück.
+    const gs = KONTUR_SHAPE ? shapeEase(p) : g
+    const cw = k.cw ??= centroidOf(k.w), cp = k.cp ??= centroidOf(k.p), ox = (cp[0] - cw[0]) * (g - gs), oy = (cp[1] - cw[1]) * (g - gs)
+    const lerp = (P, Q) => P.map((a, i) => [a[0] + (Q[i][0] - a[0]) * gs + ox, a[1] + (Q[i][1] - a[1]) * gs + oy])
+    const A = lerp(k.w.A, k.p.A), B = lerp(k.w.B, k.p.B)
+    let Q = A.concat(B.slice(1, -1))
+    // unterwegs glätten (Taubin, schrumpft nicht): Ecken der einen Form, die auf glatte Stellen der anderen treffen, stechen sonst als Zacken heraus
+    const gc = Math.min(1, Math.max(0, gs)), w = 4 * gc * (1 - gc) * KONTUR_SMOOTH
+    if (w > 0.01) for (let it = 0; it < 2; it++) for (const f of [0.5 * w, -0.53 * w]) {
+      const m = Q.length
+      Q = Q.map((q, i) => { const a = Q[(i + m - 1) % m], b = Q[(i + 1) % m]; return [q[0] + f * ((a[0] + b[0]) / 2 - q[0]), q[1] + f * ((a[1] + b[1]) / 2 - q[1])] })
+    }
+    x.moveTo(Q[0][0], Q[0][1])
+    for (let i = 1; i < Q.length; i++) x.lineTo(Q[i][0], Q[i][1])
+    x.closePath()
+  }
+  x.fill('nonzero')
+  const d = x.getImageData(0, 0, S, S).data, a = (c.kA ??= new Float32Array(S * S))
+  for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255
+  c.field.set(sdf(a, S, S))
+  // unterwegs schließen: wo sich zwei Striche berühren, laufen ihre Umrisse nicht ganz gleich, dazwischen blitzen sonst Haarspalten
+  const gc = Math.min(1, Math.max(0, KONTUR_SHAPE ? shapeEase(p) : g)), r = KONTUR_CLOSE * (S / 156) * Math.min(1, 6 * gc * (1 - gc))
+  if (r > 0.05) {
+    const f = c.field, dil = (c.kD ??= new Float32Array(S * S))
+    for (let i = 0; i < f.length; i++) dil[i] = Math.min(1, Math.max(0, 0.5 - (f[i] - r)))
+    const e = sdf(dil, S, S)
+    for (let i = 0; i < f.length; i++) f[i] = Math.min(f[i], e[i] + r)
+  }
+}
+function coverOf(b, S) {
+  const ones = new Float32Array(S * S).fill(1), m = new Float32Array(S * S), R = geomAt(b, 1, 1, S)
+  for (let r = 0; r + 1 < R.length; r++) for (let j = 0; j < 3; j++) {
+    rasterTri(m, ones, S, [R[r][j], R[r][j + 1], R[r + 1][j]], [R[r][j], R[r][j + 1], R[r + 1][j]])
+    rasterTri(m, ones, S, [R[r][j + 1], R[r + 1][j + 1], R[r + 1][j]], [R[r][j + 1], R[r + 1][j + 1], R[r + 1][j]])
+  }
+  return m
+}
+// Vergleichsfassung (vor dem 26.12. abends): ohne Biegungsgrenze, ohne Mittellinie an Biegungen, weiter Eigenbereich
+function asPrev(c, fn) {
+  // prev 1: vor den Filmen 24/25; prev 2: Stand der Filme 24/25
+  if (!c.prev) return fn()
+  const s = [MESH_BEND, MESH_CENTER, MESH_OWN, MESH_NT, MESH_BLUR]
+  if (c.prev === 2) { MESH_CENTER = 2; MESH_OWN = 6; MESH_BLUR = 0 } else { MESH_BEND = 0; MESH_CENTER = 0; MESH_OWN = 16; MESH_NT = 0; MESH_BLUR = 0 }
+  try { return fn() } finally { [MESH_BEND, MESH_CENTER, MESH_OWN, MESH_NT, MESH_BLUR] = s }
+}
+function meshPrep(c) { return asPrev(c, () => meshPrep0(c)) }
+function meshPrep0(c) {
+  const S = c.S, n = c.parts.length
+  // Druckform auf die Striche aufteilen: jedes Tintenpixel gehört zum Strich, dessen Endband ihm am nächsten liegt
+  const cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = cv.getContext('2d', { willReadFrequently: true })
+  const near = []
+  for (const b of c.parts) {
+    x.clearRect(0, 0, S, S); x.fillStyle = '#000'
+    const rows = geomAt(b, 1, 1, S)
+    x.beginPath()
+    for (let r = 1; r + 2 < rows.length; r++) { const A = rows[r], B = rows[r + 1]; x.moveTo(A[1][0], A[1][1]); x.lineTo(B[1][0], B[1][1]); x.lineTo(B[2][0], B[2][1]); x.lineTo(A[2][0], A[2][1]); x.closePath() }
+    x.fill('nonzero')
+    const d = x.getImageData(0, 0, S, S).data, a = new Float32Array(S * S)
+    for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255
+    near.push(sdf(a, S, S))
+  }
+  // Rang eines Strichs für ein Pixel: Abstand zu seinem Endband; liegt das Pixel im eigenen Teil des Strichs (Zuordnung
+  // über die Skelette) und nicht weit vom Band, zählt es als seins (Enden, die das Band nicht ganz erreicht)
+  const OWN = MESH_OWN * S / 256
+  // dazu: wohin fällt das Pixel im geschriebenen Zeichen (grobes Feld des ganzen Zeichens)? Ein durchgehender Druckstrich
+  // landet dort auf einem durchgehenden geschriebenen Strich und bleibt so ganz bei einem Träger, statt geteilt zu werden
+  let wpen = null
+  if (MESH_WL && c.greg) {
+    const g = c.greg, cell = S / g.g
+    wpen = c.parts.map(() => new Float32Array(S * S))
+    for (let i = 0; i < S * S; i++) {
+      if (c.dP[i] > 1) continue
+      const x = i % S, y = (i - x) / S
+      const gx = (x + 0.5) / cell - 0.5, gy = (y + 0.5) / cell - 0.5
+      const wx = x + sampleField(g.vx, g.g, g.g, gx, gy), wy = y + sampleField(g.vy, g.g, g.g, gx, gy)
+      const X = Math.max(0, Math.min(S - 1, Math.round(wx))), Y = Math.max(0, Math.min(S - 1, Math.round(wy)))
+      for (let s = 0; s < n; s++) wpen[s][i] = Math.max(0, c.parts[s].dW[Y * S + X])
+    }
+  }
+  const rank = (s, i) => (MESH_OWN && c.parts[s].dP[i] < 0 && near[s][i] < OWN ? -1 : near[s][i]) + (wpen ? MESH_WL * wpen[s][i] : 0)
+  // Wie weit muss das Netz je Zeile reichen? Für jedes Tintenpixel eines Strichs den nächsten Punkt seiner Mittellinie
+  // suchen und den Abstand quer (links/rechts über die Bandkante hinaus) und über die Enden hinaus festhalten
+  if (MESH_NEED) {
+    const pre = new Int16Array(S * S)
+    for (let i = 0; i < S * S; i++) { let bs = 0, bv = Infinity; for (let s = 0; s < n; s++) if (rank(s, i) < bv) { bv = rank(s, i); bs = s } pre[i] = bs }
+    const needOf = (b, P, WLR, alphaOf) => {
+      const K = P.length, L = new Float32Array(K), R = new Float32Array(K)
+      let A = 0, Z = 0
+      const NT = MESH_NT ? MESH_TAN : 1, T = P.map((q, k) => { const a = P[Math.max(0, k - NT)], d = P[Math.min(K - 1, k + NT)]; let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1; return [tx / l, ty / l] })
+      for (let i = 0; i < S * S; i++) {
+        if (!alphaOf(i)) continue
+        const x = i % S, y = (i - x) / S
+        let bk = 0, bd = Infinity
+        for (let k = 0; k < K; k++) { const d = (x - P[k][0]) ** 2 + (y - P[k][1]) ** 2; if (d < bd) { bd = d; bk = k } }
+        const dx = x - P[bk][0], dy = y - P[bk][1], [tx, ty] = T[bk]
+        const al = dx * tx + dy * ty, o = -dx * ty + dy * tx
+        if (bk === 0 && al < 0) A = Math.max(A, -al + 1.5)
+        if (bk === K - 1 && al > 0) Z = Math.max(Z, al + 1.5)
+        if (o > 0) L[bk] = Math.max(L[bk], o - WLR[bk][0] + 1.5); else R[bk] = Math.max(R[bk], -o - WLR[bk][1] + 1.5)
+      }
+      // Nachbarzeilen mitnehmen (das Netz ist gröber als die Mittellinie)
+      const spread = (a) => a.map((_, k) => { let m = 0; for (let j = Math.max(0, k - 3); j <= Math.min(K - 1, k + 3); j++) m = Math.max(m, a[j]); return m })
+      return { L: spread(L), R: spread(R), A, Z }
+    }
+    // Mittellinien quer auf die Mitte der eigenen Tinte legen: an einer eckigen Druckbiegung schneidet die Linie sonst die
+    // Ecke ab, die Drucktinte liegt im Band außen, die geschriebene innen, und unterwegs klafft zwischen beiden ein Loch
+    if (MESH_CENTER) c.parts.forEach((b, s) => {
+      const cl = (v) => Math.min(1, Math.max(0, v))
+      const fix = (P, WLR, alpha, straight = false) => {
+        const K = P.length, off = new Float32Array(K), hw = new Float32Array(K), ok = new Uint8Array(K)
+        const at = (x, y) => { if (x < 0 || y < 0 || x > S - 1.001 || y > S - 1.001) return 0; const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, i = iy * S + ix; return (alpha(i) * (1 - fx) + alpha(i + 1) * fx) * (1 - fy) + (alpha(i + S) * (1 - fx) + alpha(i + S + 1) * fx) * fy }
+        for (let k = 0; k < K; k++) {
+          const a = P[Math.max(0, k - 2)], d = P[Math.min(K - 1, k + 2)]; let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+          const nx = -ty, ny = tx, w = (WLR[k][0] + WLR[k][1]) / 2, Rm = 2.5 * w + 4
+          let best = null
+          let st = null
+          for (let t = -Rm; t <= Rm + 1e-6; t += 0.5) {
+            const v = at(P[k][0] + nx * t, P[k][1] + ny * t) > 0.5
+            if (v && st === null) st = t
+            if ((!v || t + 0.5 > Rm) && st !== null) { const en = v ? t : t - 0.5, dist = en < 0 ? -en : st > 0 ? st : 0; if (!best || dist < best.dist) best = { st, en, dist }; st = null }
+          }
+          if (!best || best.dist > 2) continue
+          const o = (best.st + best.en) / 2
+          if (Math.abs(o) > Math.max(WLR[k][0], WLR[k][1]) + 3 * S / 256) continue
+          off[k] = o; hw[k] = (best.en - best.st) / 2 + 0.25; ok[k] = 1
+        }
+        const NP = P.map((q) => [q[0], q[1]]), NW = WLR.map((w) => [w[0], w[1]])
+        for (let k = 0; k < K; k++) {
+          let so = 0, sw = 0, m = 0
+          for (let j = Math.max(0, k - 2); j <= Math.min(K - 1, k + 2); j++) if (ok[j]) { so += off[j]; sw += hw[j]; m++ }
+          if (!m) continue
+          so /= m; sw /= m
+          // Enden bleiben, wo sie sind (dort ist der Querschnitt spitz, die Mitte unsicher, und das Netz verlängert die Linie)
+          // und nur an Biegungen: auf geraden Stücken liegt die Linie schon im Skelett, an Serifen zöge die Mitte sie zur Seite
+          const ang = (() => { const i0 = Math.max(0, k - 4), i1 = Math.min(K - 1, k + 4); if (k - i0 < 2 || i1 - k < 2) return 0
+            const ax = P[k][0] - P[i0][0], ay = P[k][1] - P[i0][1], bx = P[i1][0] - P[k][0], by = P[i1][1] - P[k][1]
+            return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) })()
+          const tw = Math.min(1, k / 4, (K - 1 - k) / 4, straight ? Math.max(0, 1 - Math.max(0, ang - 0.2) / 0.2) : MESH_CENTER & 4 ? 1 : Math.max(0, (ang - 0.35) / 0.35))
+          so *= tw; sw = WLR[k][0] + (sw - WLR[k][0]) * tw
+          const a = P[Math.max(0, k - 2)], d = P[Math.min(K - 1, k + 2)]; let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+          NP[k] = [P[k][0] - ty * so, P[k][1] + tx * so]
+          const fl = BAND_FLOOR * S / 256
+          NW[k] = [Math.max(fl, sw), Math.max(fl, sw)]
+        }
+        return [NP, NW]
+      }
+      if (MESH_CENTER & 1) [b.wp, b.ww] = fix(b.wp, b.ww, (i) => cl(0.5 - b.dW[i]), true)
+      if (MESH_CENTER & 2) {
+        // nur übernehmen, wenn das Netz in der Endlage die eigene Tinte danach noch ganz trägt (an spitzen Haken wie in 戈
+        // zöge die Mitte die Linie so weit in die Ecke, dass die Zeilen die Spitze nicht mehr erreichen)
+        const own = (i) => pre[i] === s && c.dP[i] < 0.5
+        const miss = (pp, pw) => {
+          const q = needOf(b, pp, pw, own), w = needOf(b, b.wp, b.ww, (i) => b.dW[i] < 0.5)
+          const t = { ...b, pp, pw, need: { L0: w.L, R0: w.R, A0: w.A, Z0: w.Z, L1: q.L, R1: q.R, A1: q.A, Z1: q.Z } }
+          const m = coverOf(t, S); let k = 0
+          for (let i = 0; i < S * S; i++) if (own(i) && !(m[i] > 0)) k++
+          return k
+        }
+        const [NP, NW] = fix(b.pp, b.pw, (i) => (pre[i] === s ? cl(0.5 - c.dP[i]) : 0))
+        if (miss(NP, NW) <= miss(b.pp, b.pw) + 2) { b.pp = NP; b.pw = NW }
+      }
+    })
+    c.parts.forEach((b, s) => {
+      const w = needOf(b, b.wp, b.ww, (i) => b.dW[i] < 0.5)
+      const q = needOf(b, b.pp, b.pw, (i) => pre[i] === s && c.dP[i] < 0.5)
+      b.need = { L0: w.L, R0: w.R, A0: w.A, Z0: w.Z, L1: q.L, R1: q.R, A1: q.A, Z1: q.Z }
+    })
+  }
+  // Abdeckung je Strich durch sein Netz in der Endlage: ein Pixel nur einem Strich geben, dessen Netz es auch trägt
+  const cover = c.parts.map((b) => coverOf(b, S))
+  const label = new Int16Array(S * S)
+  let lost = 0
+  for (let i = 0; i < S * S; i++) {
+    let bs = -1, bv = Infinity
+    for (let s = 0; s < n; s++) if (cover[s][i] > 0 && rank(s, i) < bv) { bv = rank(s, i); bs = s }
+    if (bs < 0) { if (c.dP[i] < 0) { lost++; (c.lostMask ??= new Uint8Array(S * S))[i] = 1 } for (let s = 0; s < n; s++) if (rank(s, i) < bv) { bv = rank(s, i); bs = s } }
+    label[i] = bs
+  }
+  c.meshLost = lost
+  c.meshLabel = label
+  // Nahtstellen zwischen zwei Strichen bekommen beide (überlappend), sonst klafft dort unterwegs ein Haarriss
+  const nmin = new Float32Array(S * S)
+  for (let i = 0; i < S * S; i++) { let m = Infinity; for (let s = 0; s < n; s++) if (cover[s][i] > 0 && rank(s, i) < m) m = rank(s, i); nmin[i] = m }
+  const mk = (alphaOf) => { const a = new Float32Array(S * S); for (let i = 0; i < S * S; i++) a[i] = alphaOf(i); return a }
+  const cl = (v) => Math.min(1, Math.max(0, v))
+  c.mesh = c.parts.map((b, s) => ({
+    W: mk((i) => cl(0.5 - b.dW[i])),
+    P: mk((i) => (label[i] === s || ((near[s][i] < MESH_SHARE || rank(s, i) <= nmin[i] + MESH_DELTA) && cover[s][i] > 0) ? cl(0.5 - c.dP[i]) : 0)),
+    // für Umrisse: nur der eigene Teil plus Kreuzungen (Tinte im Kern des eigenen Bandes), ohne breite Naht, sonst
+    // schließen sich Nachbarteile zu einem Ring, und der Umriss füllt die Fläche darin
+    Pk: mk((i) => ((label[i] === s && near[s][i] < KONTUR_LIM * S / 256) || near[s][i] < KONTUR_SHARE ? cl(0.5 - c.dP[i]) : 0)),
+    m0: geomAt(b, 0, 0, S),
+    m1: geomAt(b, 1, 1, S),
+  }))
+  c.meshW = new Float32Array(S * S)
+  c.meshP = new Float32Array(S * S)
+}
+function rasterTri(out, src, S, s, d) {
+  // Zieldreieck Pixel für Pixel abtasten (Schwerpunktkoordinaten), Quelle bilinear lesen, Maximum behalten:
+  // genaue Abdeckung ohne Nähte zwischen Nachbardreiecken
+  const [[u0, v0], [u1, v1], [u2, v2]] = d
+  const den = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2)
+  if (Math.abs(den) < 1e-9) return
+  const x0 = Math.max(0, Math.floor(Math.min(u0, u1, u2))), x1 = Math.min(S - 1, Math.ceil(Math.max(u0, u1, u2)))
+  const y0 = Math.max(0, Math.floor(Math.min(v0, v1, v2))), y1 = Math.min(S - 1, Math.ceil(Math.max(v0, v1, v2)))
+  const [[a0, b0], [a1, b1], [a2, b2]] = s
+  const E = -1e-6
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      const l0 = ((v1 - v2) * (x - u2) + (u2 - u1) * (y - v2)) / den
+      const l1 = ((v2 - v0) * (x - u2) + (u0 - u2) * (y - v2)) / den
+      const l2 = 1 - l0 - l1
+      if (l0 < E || l1 < E || l2 < E) continue
+      let sx = l0 * a0 + l1 * a1 + l2 * a2, sy = l0 * b0 + l1 * b1 + l2 * b2
+      if (sx < 0 || sy < 0 || sx > S - 1.001 || sy > S - 1.001) continue
+      const ix = Math.floor(sx), iy = Math.floor(sy), fx = sx - ix, fy = sy - iy, i = iy * S + ix
+      const v = (src[i] * (1 - fx) + src[i + 1] * fx) * (1 - fy) + (src[i + S] * (1 - fx) + src[i + S + 1] * fx) * fy
+      const o = y * S + x
+      if (v > out[o]) out[o] = v
+    }
+}
+function drawTri(x, img, s, d) {
+  // affine Abbildung Quelldreieck → Zieldreieck, Ziel um MESH_PAD aufgeweitet (keine Nähte)
+  const [[x0, y0], [x1, y1], [x2, y2]] = s, [[u0, v0], [u1, v1], [u2, v2]] = d
+  const det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+  if (Math.abs(det) < 1e-6) return
+  const a = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / det
+  const cc = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / det
+  const b = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / det
+  const dd = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / det
+  const e = u0 - a * x0 - cc * y0, f = v0 - b * x0 - dd * y0
+  const mx = (u0 + u1 + u2) / 3, my = (v0 + v1 + v2) / 3
+  x.save()
+  x.beginPath()
+  for (const [u, v] of d) { const l = Math.hypot(u - mx, v - my) || 1; x.lineTo(u + ((u - mx) / l) * MESH_PAD, v + ((v - my) / l) * MESH_PAD) }
+  x.closePath(); x.clip()
+  x.setTransform(a, b, cc, dd, e, f)
+  x.drawImage(img, 0, 0)
+  x.restore()
+}
+function meshField(c, p) { return asPrev(c, () => meshField0(c, p)) }
+function meshField0(c, p) {
+  if (!c.mesh) meshPrep(c)
+  const S = c.S, g = BOUNCY.ease(p), e = ease(p)
+  c.meshW.fill(0); c.meshP.fill(0)
+  c.parts.forEach((b, s) => {
+    const M = c.mesh[s], D = geomAt(b, g, e, S)
+    for (let r = 0; r + 1 < D.length; r++)
+      for (let j = 0; j < 3; j++) {
+        for (const [tri, src] of [[[[r, j], [r, j + 1], [r + 1, j]], 0], [[[r, j + 1], [r + 1, j + 1], [r + 1, j]], 0]]) {
+          const dst = tri.map(([R, J]) => D[R][J])
+          if (e < 0.999) rasterTri(c.meshW, M.W, S, tri.map(([R, J]) => M.m0[R][J]), dst)
+          if (e > 0.001) rasterTri(c.meshP, M.P, S, tri.map(([R, J]) => M.m1[R][J]), dst)
+        }
+      }
+  })
+  // Schließen (um r ausdehnen, dann um r zurück): füllt Haarrisse an Nahtstellen, ohne Kanten weich zu machen
+  const close = (a) => {
+    // Graustufen-Schließen der Deckung (3×3 Maximum, dann 3×3 Minimum): gerade Kanten bleiben, Risse unter 2 px gehen zu
+    if (MESH_CLOSE) {
+      const b = (c.closeA ??= new Float32Array(S * S))
+      const pass = (src, dst, op) => {
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+          let m = src[y * S + x]
+          for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= S) continue; for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= S) continue; const v = src[yy * S + xx]; m = op(m, v) } }
+          dst[y * S + x] = m
+        }
+      }
+      pass(a, b, Math.max); pass(b, a, Math.min)
+    }
+    if (MESH_BLUR) {
+      // leicht weichzeichnen: Treppen und Zacken des Rasters (Zipfel von 1 px, Knicke an Netzzeilen) runden sich, die
+      // Kante bei 0,5 bleibt, wo sie war
+      const sg = MESH_BLUR * S / 256, R = Math.ceil(sg * 2.5), w = []
+      let ws = 0; for (let d = -R; d <= R; d++) { const v = Math.exp(-(d * d) / (2 * sg * sg)); w.push(v); ws += v }
+      for (let d = 0; d < w.length; d++) w[d] /= ws
+      const b = (c.blurA ??= new Float32Array(S * S))
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let s = 0; for (let d = -R; d <= R; d++) { const xx = Math.min(S - 1, Math.max(0, x + d)); s += a[y * S + xx] * w[d + R] } b[y * S + x] = s }
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let s = 0; for (let d = -R; d <= R; d++) { const yy = Math.min(S - 1, Math.max(0, y + d)); s += b[yy * S + x] * w[d + R] } a[y * S + x] = s }
+      // Kante wieder schärfen: Rampe des Weichzeichners auf etwa 1 px zurück, sonst misst das Abstandsfeld eine weiche Kante
+      const k = sg * Math.sqrt(2 * Math.PI)
+      for (let i = 0; i < S * S; i++) a[i] = Math.min(1, Math.max(0, (a[i] - 0.5) * k + 0.5))
+    }
+    return sdf(a, S, S)
+  }
+  const fw = e < 0.999 ? close(c.meshW) : null, fp = e > 0.001 ? close(c.meshP) : null
+  const f = c.field
+  // Mischen: linear zwischen beiden Abstandsfeldern. Wo sich beide Formen nicht überdecken (runde Biegung gegen eckige
+  // Druckform), gäbe das in der Mitte eine Lücke quer durch den Strich; darum zählt zusätzlich, was in einer der beiden
+  // Formen tief drinliegt (tiefer als A, umso tiefer, je weniger diese Form gerade wiegt)
+  const A = MESH_UNION * S / 256
+  for (let i = 0; i < f.length; i++) {
+    if (!(fw && fp)) { f[i] = (fw ?? fp)[i]; continue }
+    let v = fw[i] + (fp[i] - fw[i]) * e
+    if (A) { const u = Math.min(fw[i] + (A * e) / Math.max(1e-3, 1 - e), fp[i] + (A * (1 - e)) / Math.max(1e-3, e)); if (u < v) v = u }
+    f[i] = v
+  }
+}
+function drawCell(c, u, w = null) {
+  const v = VARIANTS[c.variant]
+  const p = u / v.ms
+  c.ctx.clearRect(0, 0, c.S, c.S)
+  if (w !== null && w < c.writeMs + 40) return drawWriting(c, w)
+  if (p >= 1) return drawPrint(c)
+  if (p <= 0) {
+    c.ctx.setTransform(...c.M)
+    c.ctx.fillStyle = '#1f1b16'
+    for (const pt of c.paths) c.ctx.fill(pt)
+    c.ctx.setTransform(1, 0, 0, 1, 0, 0)
+    return
+  }
+  const { dW, dP, S, reg } = c
+  if (c.parts && (c.variant === 'wachsen' || c.variant === 'einheit' || c.variant === 'glatt')) {
+    fieldGrow(c.parts, S, S, () => BOUNCY.ease(p), () => ease(p / 0.6), c.field)
+    smooth(c.field, S, S, Math.round(SMOOTH * S * 4 * p * (1 - p)), (c.tmpF ??= new Float32Array(S * S)))
+    return drawField(c)
+  }
+  if (c.parts && c.variant === 'kontur') {
+    konturField(c, p)
+    if (MESH_LAND && !c.noLand) {
+      const w = ease((p - (1 - MESH_LAND)) / MESH_LAND), f = c.field
+      if (w > 0) for (let i = 0; i < f.length; i++) f[i] += w * (dP[i] - f[i])
+    }
+    return drawField(c)
+  }
+  if (c.parts && c.variant === 'netz') {
+    meshField(c, p)
+    if (MESH_LAND && !c.noLand) {
+      // Landen: im letzten Stück steht das Netz fast still; sein Feld geht dort gleitend in das genaue Feld der Druckschrift
+      // über, damit beim Umschalten auf die Schrift nichts mehr springt
+      const w = ease((p - (1 - MESH_LAND)) / MESH_LAND), f = c.field
+      if (w > 0) for (let i = 0; i < f.length; i++) f[i] += w * (dP[i] - f[i])
+    }
+    // ganz leicht glätten (am stärksten in der Mitte, null an den Enden): schließt Haarrisse an Nahtstellen
+    const rad = Math.round(MESH_SMOOTH * (S / 256) * 4 * p * (1 - p))
+    if (rad > 0) smooth(c.field, S, S, rad, (c.tmpF ??= new Float32Array(S * S)))
+    return drawField(c)
+  }
+  if (c.parts && c.variant === 'band') {
+    // Bewegung bis BAND_END fertig (Feder ausgeschwungen), erst danach ruhiger Übergang Band → genaue Druckform;
+    // so liegen beide beim Mischen deckungsgleich und es entstehen keine Doppellinien
+    const q = c.old ? p : Math.min(1, p / BAND_END)
+    const g = BOUNCY.ease(q), e = ease(q / BAND_W)
+    const band = bandField(c, g, e)
+    const w0 = c.old ? 1 - ease(p / 0.18) : 1 - ease(p / BAND_START)
+    const w1 = c.old ? ease((p - 0.82) / 0.18) : ease((p - BAND_END) / (1 - BAND_END))
+    // Anfang und Ende: Band und genaue Form ineinander mischen (beide liegen dort fast deckungsgleich)
+    const f = c.field
+    if (!c.old && p > BAND_END && BAND_WARP_END) {
+      // Ende: Band liegt still; der kleine Rest zur genauen Druckform wird verformt statt eingeblendet
+      c.band1 ??= band.slice()
+      c.endReg ??= register(c.band1, c.dP, S, S, { levels: [32, 64], iters: 30, sigma: 1.2 })
+      fieldWarp(c.band1, c.dP, S, S, c.endReg, w1, w1, f)
+      return drawField(c)
+    }
+    for (let i = 0; i < f.length; i++) f[i] = band[i] + w0 * (c.dW[i] - band[i]) + w1 * (c.dP[i] - band[i])
+    return drawField(c)
+  }
+  if (c.parts && c.variant === 'pinsel') {
+    const g = BOUNCY.ease(p), e = ease(p)
+    c.field.fill(64)
+    for (const b of c.parts) fieldSkeletal(b, S, S, g, e, c.field)
+    return drawField(c)
+  }
+  if (c.parts) {
+    const N = c.parts.length
+    if (c.variant === 'fliessen+') { const e = CALM.ease(p); fieldStrokes(c.parts, S, S, () => e, () => e, c.field, SMIN * S * 4 * p * (1 - p)) }
+    if (c.variant === 'feder+') { const g = BOUNCY.ease(p), e = ease(p / 0.6); fieldStrokes(c.parts, S, S, () => g, () => e, c.field, SMIN * S * 4 * p * (1 - p)) }
+    if (c.variant === 'welle+') {
+      const len = 0.42
+      const at = (s) => ease((p - (N > 1 ? s / (N - 1) : 0) * (1 - len)) / len)
+      fieldStrokes(c.parts, S, S, at, at, c.field, SMIN * S * 4 * p * (1 - p))
+    }
+    smooth(c.field, S, S, Math.round(SMOOTH * S * 4 * p * (1 - p)), (c.tmpF ??= new Float32Array(S * S)))
+    return drawField(c)
+  }
+  switch (c.variant) {
+    case 'jetzt': {
+      c.ctx.globalAlpha = 1 - p
+      c.ctx.setTransform(...c.M)
+      c.ctx.fillStyle = '#1f1b16'
+      for (const pt of c.paths) c.ctx.fill(pt)
+      c.ctx.setTransform(1, 0, 0, 1, 0, 0)
+      c.ctx.globalAlpha = 1
+      return drawPrint(c, p)
+    }
+    case 'fliessen': {
+      const e = CALM.ease(p)
+      fieldWarp(dW, dP, S, S, reg, e, e, c.field)
+      return drawField(c)
+    }
+    case 'welle': {
+      const len = 0.42
+      const local = (x, y) => ease((p - c.delay[y * S + x] * (1 - len)) / len)
+      fieldWarp(dW, dP, S, S, reg, WAVE_WARP === 'local' ? local : ease(p), local, c.field)
+      return drawField(c)
+    }
+    case 'feder': {
+      fieldWarp(dW, dP, S, S, reg, BOUNCY.ease(p), ease(p / 0.6), c.field)
+      return drawField(c)
+    }
+    case 'tusche': {
+      const e = CALM.ease(p)
+      const wet = Math.sin(Math.PI * clamp01(p / 0.85)) ** 2
+      fieldWarp(dW, dP, S, S, reg, e, e, c.field)
+      return drawField(c, 1 + 0.014 * S * wet, 1, 0.012 * S * wet)
+    }
+  }
+}
+
+let cells = []
+let CLOSE = 0
+let SMIN = 0.008
+let TPS_LAMBDA = 0.002
+let REG = {}
+let FINE = { levels: [32], iters: 15, sigma: 1.2 }
+window.setFine = (o) => (FINE = o)
+window.setGrowLink = setGrowLink
+window.setReg = (o) => (REG = o)
+let TPS_REFINE = false, TPS_LEVELS = [16, 32], TPS_ITERS = 20
+window.setTps = (o) => { if (o.reg) REG = o.reg; if (o.lambda != null) TPS_LAMBDA = o.lambda; if (o.refine != null) TPS_REFINE = o.refine; if (o.levels) TPS_LEVELS = o.levels; if (o.iters != null) TPS_ITERS = o.iters }
+window.setLambda = (v) => (TPS_LAMBDA = v)
+let ASSIGN = 'medians'
+window.setAssign = (a) => (ASSIGN = a)
+let SMOOTH = 0.006
+window.setSmooth = (k) => (SMOOTH = k)
+window.setSmin = (k) => (SMIN = k)
+window.setClose = (c) => (CLOSE = c)
+let WAVE_WARP = 'global'
+window.setWave = (m) => (WAVE_WARP = m)
+
+/** rows: [{ label, font, variant }] */
+window.setup = async ({ title, sub, rows, chars, S, R }) => {
+  await document.fonts.load(`100px "LXGW WenKai"`, chars)
+  await document.fonts.load(`100px "Noto Serif CJK SC"`, chars)
+  document.getElementById('title').textContent = title
+  document.getElementById('sub').textContent = sub
+  const host = document.getElementById('rows')
+  host.replaceChildren()
+  cells = []
+  const stats = []
+  for (const r of rows) {
+    const row = document.createElement('div')
+    row.className = 'row'
+    const lab = document.createElement('div')
+    lab.className = 'lab'
+    lab.innerHTML = r.label
+    row.append(lab)
+    for (const ch of chars) {
+      // R: Rechenauflösung, unabhängig von der Anzeigegröße S (feine Druckstriche brauchen genug Pixel)
+      const RR = r.R || R
+      CUR_OLD = !!r.old
+      const shape0 = BAND_SHAPE
+      if (r.prev === 2) BAND_SHAPE = false
+      const c = makeCell(ch, r.font, r.variant, RR || S, r.assign)
+      BAND_SHAPE = shape0
+      c.old = CUR_OLD
+      c.noLand = !!r.noLand
+      c.prev = r.prev || 0
+      c.kprev = r.kprev || 0
+      if (RR) { c.cv.style.width = c.cv.style.height = S + 'px' }
+      const box = document.createElement('div')
+      box.className = 'cell'
+      box.append(c.cv)
+      row.append(box)
+      cells.push(c)
+      stats.push({ ch, font: r.font, prepMs: Math.round(c.prepMs) })
+    }
+    host.append(row)
+  }
+  return stats
+}
+
+/** w: ms seit Beginn des Schreibens; slow: Übergang verlangsamt */
+window.frame = (w, slow = 1, phase = '') => {
+  document.getElementById('phase').textContent = phase
+  // alle Zellen beginnen den Übergang gemeinsam nach dem langsamsten Schreiben (wie bei einem Wort)
+  const start = Math.max(...cells.map((c) => c.writeMs)) + HOLD
+  for (const c of cells) drawCell(c, (w - start) / slow, w)
+}
+window.frameMorph = (u) => { for (const c of cells) drawCell(c, u, null) }
+window.debugParts = () => {
+  const host = document.getElementById('rows')
+  const row = document.createElement('div')
+  row.className = 'row'
+  host.append(row)
+  for (const c of cells) {
+    const S = c.S
+    for (const which of ['dW', 'dP']) {
+      const cv = Object.assign(document.createElement('canvas'), { width: S, height: S })
+      const ctx = cv.getContext('2d')
+      const img = ctx.createImageData(S, S)
+      c.parts.forEach((pt, s) => {
+        const hue = (s * 137.5) % 360
+        const col = hslRgb(hue / 360, 0.75, 0.45)
+        const f = pt[which]
+        for (let i = 0; i < S * S; i++) if (f[i] < 0) { img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 255 }
+      })
+      ctx.putImageData(img, 0, 0)
+      const box = document.createElement('div'); box.className = 'cell'; box.append(cv); row.append(box)
+    }
+  }
+}
+function hslRgb(h, s, l) {
+  const f = (n) => { const k = (n + h * 12) % 12; const a = s * Math.min(l, 1 - l); return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) }
+  return [f(0), f(8), f(4)]
+}
+window.debugBrush = () => {
+  for (const c of cells) {
+    const ctx = c.ctx
+    ctx.clearRect(0, 0, c.S, c.S)
+    ctx.globalAlpha = 0.25; drawPrint(c); ctx.globalAlpha = 1
+    c.parts.forEach((b, s) => {
+      const col = `hsl(${(s * 137.5) % 360} 80% 45%)`
+      for (const [pts, rad, dash] of [[b.pp, b.pr, []], [b.wp, b.wr, [3, 3]]]) {
+        ctx.strokeStyle = col; ctx.setLineDash(dash); ctx.lineWidth = 1.5
+        ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke()
+        ctx.setLineDash([])
+        pts.forEach(([x, y], k) => { if (k % 6 === 0) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.5, rad[k]), 0, 7); ctx.stroke() } })
+      }
+    })
+  }
+}
+window.probe = () => {
+  const c = cells[0], S = c.S
+  return c.parts.map((b, s) => {
+    let inP = 0, miss = 0, cpMin = 0, cpMax = 0, sw1in = 0
+    const [X0, Y0, X1, Y1] = b.rect
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      const i = y * S + x, j = (y - Y0) * b.rw + (x - X0)
+      if (b.dP[i] < 0) { inP++; if (b.dP[i] - b.cP[j] > 0) miss++ }
+      cpMin = Math.min(cpMin, b.cP[j]); cpMax = Math.max(cpMax, b.cP[j])
+    }
+    let outside = 0
+    for (let i = 0; i < S * S; i++) if (b.dP[i] < 0) { const x = i % S, y = (i - x) / S; if (x < X0 || x > X1 || y < Y0 || y > Y1) outside++ }
+    return { s, rect: b.rect, inP, miss, outside, cpMin: +cpMin.toFixed(1), cpMax: +cpMax.toFixed(1), pr: b.pr.slice(0, 5).map((v) => +v.toFixed(1)), pp0: b.pp[0].map(Math.round) }
+  })
+}
+window.showAB = (si) => {
+  // A (geschrieben, in Lage der Druckform) rot, B (gedruckt) blau, beide lila; geschriebener Strich grau
+  const out = []
+  for (const c of cells) {
+    const S = c.S, cv = document.createElement('canvas'); cv.width = cv.height = S
+    const x = cv.getContext('2d'), im = x.createImageData(S, S)
+    const list = si == null ? c.parts.map((_, i) => i) : [si]
+    for (let i = 0; i < S * S; i++) {
+      let a = false, b = false, w = false
+      for (const s of list) { const pt = c.parts[s]; if (pt.A && pt.A[i] < 0) a = true; if (pt.B && pt.B[i] < 0) b = true; if (pt.dW[i] < 0) w = true }
+      const col = a && b ? [150, 60, 200] : a ? [230, 60, 60] : b ? [40, 110, 230] : w ? [200, 200, 200] : [255, 255, 255]
+      im.data.set([...col, 255], i * 4)
+    }
+    x.putImageData(im, 0, 0)
+    out.push(cv.toDataURL())
+  }
+  return out
+}
+window.curve = (ci, s) => {
+  const c = cells[ci], S = c.S, ms = VARIANTS[c.variant].ms, f = new Float32Array(S * S), out = []
+  for (let u = 0; u <= ms; u += 40) { const p = Math.min(1, u / ms); fieldGrow([c.parts[s]], S, S, () => BOUNCY.ease(p), () => ease(p / 0.6), f); let n = 0; for (let i = 0; i < f.length; i++) if (f[i] < 0) n++; out.push(n) }
+  return out
+}
+window.showStroke = (ci, s, us) => {
+  const c = cells[ci], S = c.S, ms = VARIANTS[c.variant].ms, f = new Float32Array(S * S), out = []
+  for (const u of us) {
+    const p = Math.min(1, u / ms); fieldGrow([c.parts[s]], S, S, () => BOUNCY.ease(p), () => ease(p / 0.6), f)
+    const cv = document.createElement('canvas'); cv.width = cv.height = S
+    const x = cv.getContext('2d'), im = x.createImageData(S, S)
+    for (let i = 0; i < S * S; i++) { const w = c.parts[s].dW[i] < 0, b = c.parts[s].dP[i] < 0, v = Math.max(0, Math.min(1, 0.5 - f[i]))
+      const bg = w ? [255, 200, 200] : b ? [200, 210, 255] : [255, 255, 255]
+      im.data.set([...bg.map((q) => q * (1 - v) + 20 * v), 255], i * 4) }
+    x.putImageData(im, 0, 0); out.push(cv.toDataURL())
+  }
+  return out
+}
+window.debugBand = () => {
+  const cols = ['#e33', '#3a3', '#33e', '#c8c', '#e90', '#0bb', '#960', '#999', '#f6c', '#6c0', '#06c', '#c60', '#0a6', '#a0a', '#aa0']
+  const out = []
+  for (const c of cells) {
+    const cv = Object.assign(document.createElement('canvas'), { width: c.S * 2, height: c.S })
+    const x = cv.getContext('2d')
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.S * 2, c.S)
+    const im = x.createImageData(c.S, c.S)
+    for (let i = 0; i < c.S * c.S; i++) { const v = c.dW[i] < 0 ? 200 : 255; im.data.set([v, v, v, 255], i * 4) }
+    x.putImageData(im, 0, 0)
+    for (let i = 0; i < c.S * c.S; i++) { const v = c.dP[i] < 0 ? 200 : 255; im.data.set([v, v, v, 255], i * 4) }
+    x.putImageData(im, c.S, 0)
+    c.parts.forEach((b, s) => {
+      for (const [P, W, off] of [[b.wp, b.ww, 0], [b.pp, b.pw, c.S]]) {
+        x.strokeStyle = cols[s % cols.length]; x.lineWidth = 1.5
+        x.beginPath(); P.forEach((q, k) => (k ? x.lineTo(q[0] + off, q[1]) : x.moveTo(q[0] + off, q[1]))); x.stroke()
+        x.fillStyle = cols[s % cols.length]; x.fillRect(P[0][0] + off - 2, P[0][1] - 2, 4, 4)
+        if (off && b.seeds) { x.fillStyle = cols[s % cols.length]; for (const i of b.seeds) x.fillRect(i % c.S + off - 0.5, Math.floor(i / c.S) - 0.5, 1, 1) }
+        x.globalAlpha = 0.35
+        for (let k = 0; k + 1 < P.length; k++) {
+          const a = P[Math.max(0, k - 1)], d = P[Math.min(P.length - 1, k + 1)]
+          let tx = d[0] - a[0], ty = d[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l
+          const q = P[k]; x.beginPath(); x.moveTo(q[0] + off - ty * W[k][0], q[1] + tx * W[k][0]); x.lineTo(q[0] + off + ty * W[k][1], q[1] - tx * W[k][1]); x.lineWidth = 2; x.strokeStyle = cols[s % cols.length]; x.stroke()
+        }
+        x.globalAlpha = 1
+      }
+    })
+    out.push(cv.toDataURL())
+  }
+  return out
+}
+window.dbgCells = () => cells;
+window.dbgKonturField = (c, p) => konturField(c, p)
+window.dbgKonturPrep = (c) => konturPrep(c)
+window.konturLoops = () => cells.map((c) => { if (!c.kontur) konturPrep(c); return c.ch + c.kontur.map((k) => (k ? k.w.loops + '/' + k.p.loops : 'x')).join(' ') })
+window.pieces = () => cells.map((c) => {
+  if (!c.kontur) konturPrep(c)
+  const S = c.S, n = c.parts.length, cols = 4, rows = Math.ceil(n / cols)
+  const cv = Object.assign(document.createElement('canvas'), { width: S * cols, height: S * rows }), x = cv.getContext('2d')
+  const im = x.createImageData(S * cols, S * rows)
+  c.parts.forEach((M, s) => { const ox = (s % cols) * S, oy = Math.floor(s / cols) * S
+    for (let y = 0; y < S; y++) for (let X = 0; X < S; X++) { const v = c.kP[s][y * S + X], w = c.kW[s][y * S + X], o = ((oy + y) * S * cols + ox + X) * 4
+      im.data.set([255 - 200 * v, 255 - 200 * Math.max(v, w * 0.3), 255 - 200 * w * 0.3, 255], o) } })
+  x.putImageData(im, 0, 0)
+  x.fillStyle = '#000'; x.font = '20px sans-serif'; for (let s = 0; s < n; s++) x.fillText(String(s), (s % cols) * S + 4, Math.floor(s / cols) * S + 22)
+  return cv.toDataURL()
+})
+// Zuordnung über eine feine Registrierung des ganzen Zeichens: jedes Druckpixel fragt, welcher geschriebene Strich an
+// seiner zurückgetragenen Stelle liegt
+function regLabel(c, lv = [16, 32, 64], sg = 1.2) {
+  const S = c.S, n = c.parts.length
+  const r = register(c.dW, c.dP, S, S, { levels: lv, sigma: sg })
+  const cell = S / r.g, lab = new Int16Array(S * S).fill(-1), val = []
+  for (let s = 0; s < n; s++) val.push(new Float32Array(S * S))
+  for (let i = 0; i < S * S; i++) {
+    const x = i % S, y = (i - x) / S
+    const gx = (x + 0.5) / cell - 0.5, gy = (y + 0.5) / cell - 0.5
+    const wx = x + sampleField(r.vx, r.g, r.g, gx, gy), wy = y + sampleField(r.vy, r.g, r.g, gx, gy)
+    const X = Math.max(0, Math.min(S - 1.001, wx)), Y = Math.max(0, Math.min(S - 1.001, wy)), x0 = Math.floor(X), y0 = Math.floor(Y), fx = X - x0, fy = Y - y0, j = y0 * S + x0
+    let bs = -1, bv = Infinity
+    for (let s = 0; s < n; s++) { const f = c.parts[s].dW; const v = (f[j] * (1 - fx) + f[j + 1] * fx) * (1 - fy) + (f[j + S] * (1 - fx) + f[j + S + 1] * fx) * fy; val[s][i] = v; if (v < bv) { bv = v; bs = s } }
+    if (c.dP[i] < 0.5) lab[i] = bs
+  }
+  // kein Strich geht leer aus: bekommt einer über die Registrierung kaum Tinte (心: der geschriebene Haken reicht bis an
+  // den rechten Punkt der Druckschrift), erhält er seinen Teil aus der Zuordnung über die Skelette (eins zu eins)
+  const area = new Float32Array(n), own = new Float32Array(n)
+  for (let i = 0; i < S * S; i++) { if (lab[i] >= 0) area[lab[i]]++; for (let s = 0; s < n; s++) if (c.parts[s].dP[i] < 0) own[s]++ }
+  for (let s = 0; s < n; s++) if (own[s] > 0 && area[s] < 0.5 * own[s]) for (let i = 0; i < S * S; i++) if (c.parts[s].dP[i] < 0) { lab[i] = s; val[s][i] = Math.min(val[s][i], -1) }
+  return { lab, val, reg: r }
+}
+window.regLabels = (lv, sg) => cells.map((c) => {
+  const { lab } = regLabel(c, lv, sg), S = c.S
+  const cols = [[230,50,50],[50,100,200],[40,160,40],[200,130,0],[160,50,200],[0,170,170],[130,130,0],[230,0,130],[100,100,50],[100,100,255],[255,100,0],[0,200,100],[120,60,30],[0,0,0]]
+  const cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = cv.getContext('2d'), im = x.createImageData(S, S)
+  for (let i = 0; i < S * S; i++) { const cc = lab[i] < 0 ? [255, 255, 255] : cols[lab[i] % cols.length]; im.data.set([...cc, 255], i * 4) }
+  x.putImageData(im, 0, 0)
+  return cv.toDataURL()
+})
+window.konturDebug = () => cells.map((c) => {
+  if (!c.kontur) konturPrep(c)
+  const S = c.S, cv = Object.assign(document.createElement('canvas'), { width: S * 4, height: S * 2 }), x = cv.getContext('2d')
+  x.fillStyle = '#fff'; x.fillRect(0, 0, S * 4, S * 2); x.scale(2, 2)
+  const cols = ['#e33', '#36c', '#2a2', '#c80', '#a3c', '#0aa', '#880', '#e08', '#663', '#66f', '#f60', '#0c6']
+  c.kontur.forEach((k, s) => { if (!k) return
+    for (const [side, off] of [[k.w, 0], [k.p, S]]) {
+      x.strokeStyle = cols[s % cols.length]; x.lineWidth = 0.6; x.beginPath()
+      const q = side.A.concat(side.B.slice(1)); x.moveTo(q[0][0] + off, q[0][1]); for (const p of q) x.lineTo(p[0] + off, p[1]); x.closePath(); x.stroke()
+      x.fillStyle = '#0a0'; x.fillRect(side.A[0][0] + off - 1.5, side.A[0][1] - 1.5, 3, 3)
+      x.fillStyle = '#d00'; x.fillRect(side.B[0][0] + off - 1.5, side.B[0][1] - 1.5, 3, 3)
+      x.fillStyle = cols[s % cols.length]; x.font = '7px sans-serif'; const m = side.A[side.A.length >> 1]; x.fillText(String(s), m[0] + off + 2, m[1])
+    }
+    if (c.kLines) { const L = c.kLines[s]; x.strokeStyle = cols[s % cols.length]; x.setLineDash([2, 1]); x.lineWidth = 1; x.beginPath(); x.moveTo(L[0][0] + S, L[0][1]); for (const p of L) x.lineTo(p[0] + S, p[1]); x.stroke(); x.setLineDash([]) }
+  })
+  return cv.toDataURL()
+}); window.dbgMeshPrep = (c) => meshPrep(c)
+window.meshDebug = () => cells.map((c) => {
+  if (!c.mesh) meshPrep(c)
+  const S = c.S, cv = Object.assign(document.createElement('canvas'), { width: S * 2, height: S * 2 }), x = cv.getContext('2d')
+  x.fillStyle = '#fff'; x.fillRect(0, 0, S * 2, S * 2)
+  const im = x.createImageData(S, S)
+  const pal = [[230, 60, 60], [60, 170, 60], [60, 60, 230], [200, 120, 200], [230, 150, 0], [0, 180, 180], [150, 100, 0], [120, 120, 120], [250, 100, 200], [100, 200, 0], [0, 100, 200], [200, 100, 0], [0, 160, 100], [160, 0, 160], [160, 160, 0]]
+  for (let i = 0; i < S * S; i++) im.data.set(c.lostMask?.[i] ? [0, 0, 0, 255] : c.dP[i] < 0 ? [...pal[c.meshLabel[i] % pal.length], 255] : [255, 255, 255, 255], i * 4)
+  const t = Object.assign(document.createElement('canvas'), { width: S, height: S }); t.getContext('2d').putImageData(im, 0, 0)
+  x.imageSmoothingEnabled = false; x.drawImage(t, 0, 0, S * 2, S * 2)
+  x.scale(2, 2); x.lineWidth = 0.4; x.strokeStyle = '#26c'
+  for (const M of c.mesh) { const R = M.m1; for (let r = 0; r < R.length; r++) { x.beginPath(); R[r].forEach((q, j) => (j ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.stroke() } for (let j = 0; j < 4; j++) { x.beginPath(); R.forEach((row, r) => (r ? x.lineTo(row[j][0], row[j][1]) : x.moveTo(row[j][0], row[j][1]))); x.stroke() } }
+  return cv.toDataURL()
+})
+window.ends = () => cells.map((c) => c.parts.map((b) => [b.pp[0], b.pp.at(-1)].map((q) => q.map(Math.round)).join(" ")))
+window.meshParts = (u) => cells.map((c) => {
+  meshField(c, u / VARIANTS[c.variant].ms)
+  const S = c.S, cv = Object.assign(document.createElement('canvas'), { width: S * 2, height: S }), x = cv.getContext('2d')
+  const im = x.createImageData(S * 2, S)
+  for (let y = 0; y < S; y++) for (let X = 0; X < S; X++) { const a = c.meshW[y * S + X], b = c.meshP[y * S + X]; im.data.set([255 - 255 * a, 255 - 255 * a, 255 - 255 * a, 255], (y * S * 2 + X) * 4); im.data.set([255 - 255 * b, 255 - 255 * b, 255 - 255 * b, 255], (y * S * 2 + X + S) * 4) }
+  x.putImageData(im, 0, 0)
+  return cv.toDataURL()
+})
+window.meshLost = () => cells.map((c) => { if (!c.mesh && c.parts) meshPrep(c); return c.ch + ':' + c.meshLost }).join(' ')
+window.residual = () => {
+  const out = []
+  for (const c of cells) {
+    const S = c.S, band = bandField(c, 1, 1).slice()
+    const cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = cv.getContext('2d')
+    const im = x.createImageData(S, S)
+    let pOnly = 0, bOnly = 0
+    for (let i = 0; i < S * S; i++) {
+      const a = band[i] < 0, b = c.dP[i] < 0
+      if (a && !b) bOnly++; if (b && !a) pOnly++
+      im.data.set(a && b ? [150, 150, 150, 255] : b ? [230, 40, 40, 255] : a ? [40, 90, 230, 255] : [255, 255, 255, 255], i * 4)
+    }
+    x.putImageData(im, 0, 0)
+    out.push({ ch: c.ch, url: cv.toDataURL(), pOnly, bOnly })
+  }
+  return out
+}
+window.dips = () => {
+  // je Strich: Tintenfläche über die Zeit im Verhältnis zur kleineren von Anfang/Ende; < 1 heißt: der Strich wird zwischendurch dünner/kürzer als beide Formen
+  const res = []
+  for (const c of cells) {
+    if (!c.parts) continue
+    const S = c.S, ms = VARIANTS[c.variant].ms, f = new Float32Array(S * S)
+    const worst = []
+    c.parts.forEach((pt, s) => {
+      const area = (u) => { const p = Math.min(1, u / ms); fieldGrow([pt], S, S, () => BOUNCY.ease(p), () => ease(p / 0.6), f); let n = 0; for (let i = 0; i < f.length; i++) if (f[i] < 0) n++; return n }
+      const a0 = area(0), a1 = area(ms)
+      let lo = Infinity
+      for (let u = 8; u < ms; u += 8) lo = Math.min(lo, area(u))
+      worst.push(+(lo / Math.max(1, Math.min(a0, a1))).toFixed(2))
+    })
+    res.push({ ch: c.ch, v: c.variant, worst })
+  }
+  return res
+}
+window.islands = (variant) => {
+  // je Zelle: Zahl der Tinteninseln über die Zeit; neue Inseln = Stücke, die aus dem Nichts erscheinen
+  const res = []
+  for (const c of cells) {
+    const S = c.S, ms = VARIANTS[c.variant].ms
+    let prev = null, pops = 0, worst = 0
+    for (let u = 8; u < ms; u += 8) {
+      drawCell(c, u, null)
+      const f = c.field
+      const lab = new Int32Array(S * S).fill(-1)
+      const comps = []
+      for (let i = 0; i < S * S; i++) {
+        if (f[i] >= 0 || lab[i] >= 0) continue
+        const st = [i]; lab[i] = comps.length; let n = 0
+        while (st.length) { const q = st.pop(); n++; const x = q % S, y = (q - x) / S
+          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S || Y >= S) continue; const r = Y * S + X; if (lab[r] < 0 && f[r] < 0) { lab[r] = comps.length; st.push(r) } } }
+        comps.push(n)
+      }
+      if (prev) {
+        // eine Insel ist neu, wenn keiner ihrer Pixel im Bild davor Tinte war
+        const seenNew = new Set()
+        for (let i = 0; i < S * S; i++) if (lab[i] >= 0) { if (prev[i] < 0) { if (!seenNew.has(lab[i]) ) seenNew.add(lab[i]) } }
+        const had = new Set()
+        for (let i = 0; i < S * S; i++) if (lab[i] >= 0 && prev[i] < 0) had.add(lab[i])
+        for (let k = 0; k < comps.length; k++) if (!had.has(k) && comps[k] > 3) { pops++; worst = Math.max(worst, comps[k]) }
+      }
+      prev = f.slice()
+    }
+    res.push({ ch: c.ch, v: c.variant, pops, worst })
+  }
+  return res
+}
+window.writeEnd = () => Math.max(...cells.map((c) => c.writeMs))
+
+window.bench = () => {
+  const t0 = performance.now()
+  let n = 0
+  for (let u = 1; u < 500; u += 16) { for (const c of cells) drawCell(c, u, null); n++ }
+  return (performance.now() - t0) / n / cells.length
+}
+</script>
+</body>
+</html>
