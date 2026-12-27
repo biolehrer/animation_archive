@@ -1,0 +1,17 @@
+{
+  "name": "zeichen-morph",
+  "private": true,
+  "type": "module",
+  "description": "Zeichen-Morph: ein geschriebenes chinesisches Zeichen verformt sich Strich für Strich in die Druckschrift (aus Momozì 2)",
+  "license": "MIT",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "hanzi-writer-data": "^2.0.1",
+    "svelte": "^5.59.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
